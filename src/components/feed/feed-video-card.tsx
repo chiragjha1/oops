@@ -34,6 +34,7 @@ export function FeedVideoCard({
   onToggleGlobalMute,
   onBookmarkChanged,
   onRecallSubmitted,
+  onPlayingChange,
 }: {
   video: FeedVideoItem;
   userId: string;
@@ -45,6 +46,7 @@ export function FeedVideoCard({
   onToggleGlobalMute: () => void;
   onBookmarkChanged?: (videoId: string, bookmarked: boolean) => void;
   onRecallSubmitted?: (videoId: string) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -130,6 +132,13 @@ export function FeedVideoCard({
       userPausedRef.current = false;
     }
   }, [isActive]);
+
+  // Notify parent when active playback state changes (hides top mode bar while playing)
+  useEffect(() => {
+    if (isActive) {
+      onPlayingChange?.(isPlaying);
+    }
+  }, [isActive, isPlaying, onPlayingChange]);
 
   // Sync playback rate & mute independently without re-triggering play/pause
   useEffect(() => {
@@ -580,28 +589,40 @@ export function FeedVideoCard({
         </div>
       )}
 
-      {/* Bottom Scrim + Metadata + Right Action Rail */}
-      <div className="absolute inset-x-0 bottom-0 z-10 pointer-events-none bg-gradient-to-t from-black/80 via-black/35 to-transparent pt-16 pb-3.5 px-4">
+      {/* Bottom Scrim + Metadata (paused/scrubbing only) + Right Action Rail (always visible) */}
+      <div
+        className={`absolute inset-x-0 bottom-0 z-10 pointer-events-none pt-16 pb-3.5 px-4 transition-opacity duration-150 ${
+          !isPlaying || isScrubbing
+            ? "bg-gradient-to-t from-black/80 via-black/35 to-transparent"
+            : ""
+        }`}
+      >
         <div className="flex items-end justify-between gap-3">
-          {/* Metadata */}
-          <div className="min-w-0 flex-1 pointer-events-auto space-y-1 pr-2">
+          {/* Metadata (visible only when paused or scrubbing) */}
+          <div
+            className={`min-w-0 flex-1 space-y-1 pr-2 transition-opacity duration-150 ${
+              !isPlaying || isScrubbing
+                ? "opacity-100 pointer-events-auto"
+                : "opacity-0 pointer-events-none"
+            }`}
+          >
             <div className="text-xs text-white/75 truncate">
               {video.subjectName}
               {video.topicName ? ` · ${video.topicName}` : ""}
             </div>
             <h2 className="text-sm font-semibold leading-snug line-clamp-2">{video.title}</h2>
+            {video.description && (
+              <p className="text-xs text-white/80 leading-snug line-clamp-2">{video.description}</p>
+            )}
             <p className="text-xs text-white/70">{video.uploaderName}</p>
-            {(!isPlaying || isScrubbing) && duration > 0 && (
+            {duration > 0 && (
               <p className="font-mono text-[11px] tabular-nums text-white/85 pt-0.5">
                 {formatDuration(currentTime)} / {formatDuration(duration)}
               </p>
             )}
-            {(shareNote || recallNotice) && (
-              <p className="text-xs text-white/90 pt-0.5">{shareNote || recallNotice}</p>
-            )}
           </div>
 
-          {/* Right-edge Secondary Actions */}
+          {/* Right-edge Secondary Actions (always visible) */}
           <div className="flex flex-col items-center gap-3.5 pointer-events-auto shrink-0 pb-1">
             <button
               type="button"
@@ -659,6 +680,12 @@ export function FeedVideoCard({
           </div>
         </div>
       </div>
+
+      {(shareNote || recallNotice) && (
+        <div className="absolute bottom-6 left-4 z-20 px-2.5 py-1 rounded bg-black/75 text-xs text-white pointer-events-none">
+          {shareNote || recallNotice}
+        </div>
+      )}
 
       {/* Edge-to-edge ultra-thin Reels progress hairline (seekable on touch/drag) */}
       <div className="absolute inset-x-0 bottom-0 z-20 h-4 flex items-end">

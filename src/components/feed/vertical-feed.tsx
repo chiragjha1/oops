@@ -31,6 +31,7 @@ export function VerticalFeed({
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(initialItems.length > 0);
   const [globalMuted, setGlobalMuted] = useState(false);
+  const [activePlaying, setActivePlaying] = useState(false);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const itemsRef = useRef(items);
@@ -165,9 +166,21 @@ export function VerticalFeed({
     <div className="h-dvh w-full flex flex-col items-center bg-black md:bg-surface-primary">
       {/* Edge-to-edge mobile vertical player; full-height 9:16 theater frame on desktop */}
       <div className="relative w-full h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom,0px))] md:h-dvh md:max-w-[calc(100dvh*9/16)] md:min-w-[380px] overflow-hidden bg-black">
-        {/* Compact Feed Mode Selector */}
-        <header className="absolute top-0 inset-x-0 z-30 safe-pt px-4 pt-3 pb-2 bg-gradient-to-b from-black/75 to-transparent pointer-events-none">
-          <div className="flex items-center justify-center gap-5 pointer-events-auto">
+        {/* Compact Feed Mode Selector (hidden while active video is playing) */}
+        <header
+          className={`absolute top-0 inset-x-0 z-30 safe-pt px-4 pt-3 pb-2 bg-gradient-to-b from-black/75 to-transparent transition-opacity duration-150 ${
+            items.length > 0 && !loadingMode && activePlaying
+              ? "opacity-0 pointer-events-none"
+              : "opacity-100 pointer-events-none"
+          }`}
+        >
+          <div
+            className={`flex items-center justify-center gap-5 ${
+              items.length > 0 && !loadingMode && activePlaying
+                ? "pointer-events-none"
+                : "pointer-events-auto"
+            }`}
+          >
             {MODES.map((m) => {
               const active = mode === m.id;
               return (
@@ -229,6 +242,11 @@ export function VerticalFeed({
                   autoplay={autoplay}
                   globalMuted={globalMuted}
                   onToggleGlobalMute={() => setGlobalMuted((prev) => !prev)}
+                  onPlayingChange={(playing) => {
+                    if (idx === activeIndex) {
+                      setActivePlaying(playing);
+                    }
+                  }}
                   onRecallSubmitted={(videoId) => {
                     setItems((prev) =>
                       prev.map((v, i) =>
