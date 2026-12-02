@@ -47,18 +47,17 @@ interface BulkQueueItem {
 
 export function UploadWorkspace({
   userId,
-  userRole,
   initialSubjects,
   initialTopics,
 }: {
   userId: string;
-  userRole: "student" | "admin";
+  userRole?: "student" | "admin";
   initialSubjects: SubjectRow[];
   initialTopics: TopicRow[];
 }) {
   const maxVideoSizeBytes = useMemo(() => getMaxVideoSizeBytes(), []);
   const [mode, setMode] = useState<"single" | "bulk">("single");
-  const [subjects] = useState<SubjectRow[]>(initialSubjects);
+  const [subjects, setSubjects] = useState<SubjectRow[]>(initialSubjects);
   const [topics, setTopics] = useState<TopicRow[]>(initialTopics);
 
   // Single upload state
@@ -68,6 +67,7 @@ export function UploadWorkspace({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [subjectId, setSubjectId] = useState(initialSubjects[0]?.id ?? "");
+  const [newSubjectName, setNewSubjectName] = useState("");
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [newTopicName, setNewTopicName] = useState("");
   const [semester, setSemester] = useState("");
@@ -92,10 +92,48 @@ export function UploadWorkspace({
 
   // Bulk upload state
   const [bulkSubjectId, setBulkSubjectId] = useState(initialSubjects[0]?.id ?? "");
+  const [bulkNewSubjectName, setBulkNewSubjectName] = useState("");
   const [bulkSemester, setBulkSemester] = useState("");
   const [bulkItems, setBulkItems] = useState<BulkQueueItem[]>([]);
   const [bulkRunning, setBulkRunning] = useState(false);
   const bulkHandlesRef = useRef<Map<string, ResumableUploadHandle>>(new Map());
+
+  const ensureSubjectId = useCallback(
+    async (
+      selectedId: string,
+      rawSubjectName: string,
+      semValue: number | null
+    ): Promise<string> => {
+      if (selectedId) return selectedId;
+      const trimmed = rawSubjectName.trim();
+      if (!trimmed) {
+        throw new Error("Subject is required.");
+      }
+
+      const slug = slugify(trimmed);
+      const existing = subjects.find((s) => s.slug === slug);
+      if (existing) return existing.id;
+
+      const res = await fetch("/api/subjects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed, semester: semValue }),
+      });
+
+      const data = (await res.json()) as { subject?: SubjectRow; error?: string };
+      if (!res.ok || !data.subject) {
+        throw new Error(data.error || "Unable to create subject.");
+      }
+
+      setSubjects((prev) =>
+        prev.some((s) => s.id === data.subject!.id)
+          ? prev
+          : [...prev, data.subject!].sort((a, b) => a.name.localeCompare(b.name))
+      );
+      return data.subject.id;
+    },
+    [subjects]
+  );
 
   const subjectTopics = useMemo(
     () => topics.filter((t) => t.subject_id === subjectId),
@@ -226,7 +264,7 @@ export function UploadWorkspace({
       setSingleError("Title is required.");
       return;
     }
-    if (!subjectId) {
+    if (!subjectId && !newSubjectName.trim()) {
       setSingleError("Subject is required.");
       return;
     }
@@ -243,8 +281,10 @@ export function UploadWorkspace({
     setSingleStoragePath(storagePath);
 
     try {
-      const resolvedTopicId = await ensureTopicId(subjectId, selectedTopicId, newTopicName);
       const parsedSemester = semester ? Number(semester) : null;
+      const resolvedSubjectId = await ensureSubjectId(subjectId, newSubjectName, parsedSemester);
+      setSubjectId(resolvedSubjectId);
+      const resolvedTopicId = await ensureTopicId(resolvedSubjectId, selectedTopicId, newTopicName);
       const tags = sanitizeTags(tagsInput);
 
       // Create draft/uploading record if first attempt
@@ -254,7 +294,7 @@ export function UploadWorkspace({
           uploader_id: userId,
           title: title.trim(),
           description: description.trim() || null,
-          subject_id: subjectId,
+          subject_id: resolvedSubjectId,
           topic_id: resolvedTopicId,
           semester: parsedSemester,
           tags,
@@ -350,7 +390,7 @@ export function UploadWorkspace({
         .update({
           title: title.trim(),
           description: description.trim() || null,
-          subject_id: subjectId,
+          subject_id: resolvedSubjectId,
           topic_id: resolvedTopicId,
           semester: parsedSemester,
           tags,
@@ -497,8 +537,12 @@ export function UploadWorkspace({
     setBulkItems((prev) => [...prev, ...additions]);
   };
 
-  const uploadSingleBulkItem = async (item: BulkQueueItem) => {
-    if (!item.meta || !bulkSubjectId || !item.title.trim()) {
+  const uploadSingleBulkItem = async (
+    item: BulkQueueItem,
+    overrideSubjectId?: string
+  ) => {
+    const activeSubjectId = overrideSubjectId ?? bulkSubjectId;
+    if (!item.meta || (!activeSubjectId && !bulkNewSubjectName.trim()) || !item.title.trim()) {
       setBulkItems((prev) =>
         prev.map((p) =>
           p.localId === item.localId
@@ -523,15 +567,21 @@ export function UploadWorkspace({
     );
 
     try {
-      const resolvedTopicId = await ensureTopicId(bulkSubjectId, "", item.topicName);
       const parsedSemester = bulkSemester ? Number(bulkSemester) : null;
+      const resolvedSubjectId = await ensureSubjectId(
+        activeSubjectId,
+        bulkNewSubjectName,
+        parsedSemester
+      );
+      setBulkSubjectId(resolvedSubjectId);
+      const resolvedTopicId = await ensureTopicId(resolvedSubjectId, "", item.topicName);
 
       if (!item.videoId) {
         const { error: insertErr } = await supabase.from("videos").insert({
           id: videoId,
           uploader_id: userId,
           title: item.title.trim(),
-          subject_id: bulkSubjectId,
+          subject_id: resolvedSubjectId,
           topic_id: resolvedTopicId,
           semester: parsedSemester,
           storage_path: storagePath,
@@ -626,12 +676,27 @@ export function UploadWorkspace({
   const handleUploadAllBulk = async () => {
     setBulkRunning(true);
     try {
+      const parsedSemester = bulkSemester ? Number(bulkSemester) : null;
+      const resolvedSubjectId = await ensureSubjectId(
+        bulkSubjectId,
+        bulkNewSubjectName,
+        parsedSemester
+      );
+      setBulkSubjectId(resolvedSubjectId);
+
       const pending = bulkItems.filter(
         (i) => i.status === "queued" || i.status === "error" || i.status === "cancelled"
       );
       for (const item of pending) {
-        await uploadSingleBulkItem(item);
+        await uploadSingleBulkItem(item, resolvedSubjectId);
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Subject is required.";
+      setBulkItems((prev) =>
+        prev.map((p) =>
+          p.status === "queued" ? { ...p, status: "error", error: msg } : p
+        )
+      );
     } finally {
       setBulkRunning(false);
     }
@@ -648,25 +713,6 @@ export function UploadWorkspace({
       void handleAddBulkFiles(e.dataTransfer.files);
     }
   };
-
-  if (subjects.length === 0) {
-    return (
-      <div className="max-w-2xl mx-auto px-5 py-8">
-        <h1 className="text-2xl font-semibold tracking-tight mb-4">Upload</h1>
-        <p className="text-sm text-ink-secondary mb-4">
-          No subjects exist yet. A subject category is required before publishing videos.
-        </p>
-        {userRole === "admin" && (
-          <Link
-            href="/admin"
-            className="btn-primary inline-flex items-center px-4 py-2 text-sm font-medium rounded-md"
-          >
-            Create subjects
-          </Link>
-        )}
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-3xl mx-auto px-5 py-8">
@@ -840,16 +886,28 @@ export function UploadWorkspace({
                   value={subjectId}
                   onChange={(e) => {
                     setSubjectId(e.target.value);
+                    if (e.target.value) setNewSubjectName("");
                     setSelectedTopicId("");
                   }}
                   className="w-full h-11 px-3 text-sm bg-surface-primary border border-line-strong rounded-md"
                 >
+                  <option value="">Enter new subject</option>
                   {subjects.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>
                   ))}
                 </select>
+                {!subjectId && (
+                  <input
+                    type="text"
+                    value={newSubjectName}
+                    onChange={(e) => setNewSubjectName(e.target.value)}
+                    placeholder="New subject name *"
+                    aria-label="New subject name"
+                    className="mt-2 w-full h-10 px-3 text-sm bg-surface-primary border border-line-strong rounded-md"
+                  />
+                )}
               </div>
 
               <div>
@@ -1099,15 +1157,29 @@ export function UploadWorkspace({
               <select
                 id="bulk-subject"
                 value={bulkSubjectId}
-                onChange={(e) => setBulkSubjectId(e.target.value)}
+                onChange={(e) => {
+                  setBulkSubjectId(e.target.value);
+                  if (e.target.value) setBulkNewSubjectName("");
+                }}
                 className="w-full h-11 px-3 text-sm bg-surface-primary border border-line-strong rounded-md"
               >
+                <option value="">Enter new subject</option>
                 {subjects.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
                   </option>
                 ))}
               </select>
+              {!bulkSubjectId && (
+                <input
+                  type="text"
+                  value={bulkNewSubjectName}
+                  onChange={(e) => setBulkNewSubjectName(e.target.value)}
+                  placeholder="New subject name *"
+                  aria-label="New shared subject name"
+                  className="mt-2 w-full h-10 px-3 text-sm bg-surface-primary border border-line-strong rounded-md"
+                />
+              )}
             </div>
 
             <div>
