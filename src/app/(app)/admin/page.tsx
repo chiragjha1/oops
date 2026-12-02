@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getAuthenticatedUserContext } from "@/lib/auth/session";
-import { AppShell } from "@/components/nav/app-shell";
 import { AdminClient, type AdminReportItem } from "@/components/admin/admin-client";
 
 export default async function AdminPage() {
@@ -48,9 +47,5 @@ export default async function AdminPage() {
     createdAt: r.created_at,
   }));
 
-  return (
-    <AppShell>
-      <AdminClient initialSubjects={subjects ?? []} initialReports={reports} />
-    </AppShell>
-  );
+  return <AdminClient initialSubjects={subjects ?? []} initialReports={reports} />;
 }

@@ -1,6 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
 import { getAuthenticatedUserContext } from "@/lib/auth/session";
-import { AppShell } from "@/components/nav/app-shell";
 import { UploadWorkspace } from "@/components/upload/upload-workspace";
 
 export default async function UploadPage() {
@@ -13,13 +12,11 @@ export default async function UploadPage() {
   ]);
 
   return (
-    <AppShell>
-      <UploadWorkspace
-        userId={user.id}
-        userRole={user.role}
-        initialSubjects={subjects ?? []}
-        initialTopics={topics ?? []}
-      />
-    </AppShell>
+    <UploadWorkspace
+      userId={user.id}
+      userRole={user.role}
+      initialSubjects={subjects ?? []}
+      initialTopics={topics ?? []}
+    />
   );
 }

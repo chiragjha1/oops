@@ -1,9 +1,9 @@
 "use client";
 
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Play, Search, PlusSquare, Bookmark, User } from "lucide-react";
-import type { ReactNode } from "react";
 
 const NAV_ITEMS = [
   { href: "/feed", label: "Feed", icon: Play },
@@ -13,17 +13,30 @@ const NAV_ITEMS = [
   { href: "/profile", label: "Profile", icon: User },
 ] as const;
 
-export function AppShell({
-  children,
-  immersiveFeed = false,
-}: {
-  children: ReactNode;
-  immersiveFeed?: boolean;
-}) {
+export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const [pendingNav, setPendingNav] = useState<{
+    href: string;
+    fromPath: string;
+  } | null>(null);
+
+  const activePendingHref =
+    pendingNav && pendingNav.fromPath === pathname ? pendingNav.href : null;
+  const isNavigating = activePendingHref !== null;
+
+  const effectivePath = activePendingHref ?? pathname;
+  const immersiveFeed =
+    effectivePath === "/feed" ||
+    effectivePath.startsWith("/feed/") ||
+    effectivePath.startsWith("/watch/");
 
   const isActive = (href: string) =>
-    pathname === href || pathname.startsWith(`${href}/`);
+    effectivePath === href || effectivePath.startsWith(`${href}/`);
+
+  const handleNavClick = (href: string) => {
+    if (pathname === href || pathname.startsWith(`${href}/`)) return;
+    setPendingNav({ href, fromPath: pathname });
+  };
 
   return (
     <div className="min-h-dvh bg-surface-primary text-ink-primary flex flex-col md:flex-row">
@@ -31,7 +44,9 @@ export function AppShell({
       <aside className="hidden md:flex md:flex-col md:w-56 md:shrink-0 md:border-r md:border-line-subtle md:h-dvh md:sticky md:top-0 px-4 py-6 bg-surface-primary">
         <Link
           href="/feed"
-          className="px-3 mb-8 text-2xl font-semibold tracking-tight lowercase text-ink-primary"
+          prefetch
+          onClick={() => handleNavClick("/feed")}
+          className="px-3 mb-8 text-2xl font-semibold tracking-tight lowercase text-ink-primary active:opacity-70 transition-opacity touch-manipulation"
         >
           oops
         </Link>
@@ -44,8 +59,10 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch
+                onClick={() => handleNavClick(item.href)}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-3 px-3 py-2.5 text-sm rounded-md transition-colors ${
+                className={`flex items-center gap-3 px-3 py-2.5 text-sm rounded-md transition-all active:scale-[0.98] active:opacity-75 touch-manipulation ${
                   active
                     ? "bg-surface-secondary text-ink-primary font-medium"
                     : "text-ink-secondary hover:text-ink-primary hover:bg-surface-secondary/60"
@@ -61,10 +78,18 @@ export function AppShell({
 
       {/* Main Content */}
       <main
-        className={`flex-1 min-w-0 ${
+        className={`relative flex-1 min-w-0 ${
           immersiveFeed ? "h-dvh overflow-hidden" : "pb-20 md:pb-8"
         }`}
       >
+        {isNavigating && (
+          <div
+            aria-hidden="true"
+            className="fixed top-0 left-0 right-0 md:left-56 z-50 h-0.5 bg-surface-tertiary overflow-hidden"
+          >
+            <div className="h-full w-1/2 bg-ink-primary animate-[nav-progress_1s_ease-in-out_infinite]" />
+          </div>
+        )}
         {children}
       </main>
 
@@ -81,8 +106,10 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch
+                onClick={() => handleNavClick(item.href)}
                 aria-current={active ? "page" : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] leading-none min-h-[44px] ${
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] leading-none min-h-[44px] transition-all active:scale-95 active:opacity-65 touch-manipulation ${
                   active ? "text-ink-primary font-medium" : "text-ink-muted"
                 }`}
               >

@@ -1,6 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
 import { getAuthenticatedUserContext } from "@/lib/auth/session";
-import { AppShell } from "@/components/nav/app-shell";
 import { ProfileClient, type ProfileAnalytics } from "@/components/profile/profile-client";
 import type { SubjectRow } from "@/types/domain";
 
@@ -135,15 +134,13 @@ export default async function ProfilePage() {
   };
 
   return (
-    <AppShell>
-      <ProfileClient
-        displayName={user.displayName}
-        avatarUrl={user.avatarUrl}
-        semester={user.semester}
-        role={user.role}
-        preferredSubjects={preferredSubjects}
-        analytics={analytics}
-      />
-    </AppShell>
+    <ProfileClient
+      displayName={user.displayName}
+      avatarUrl={user.avatarUrl}
+      semester={user.semester}
+      role={user.role}
+      preferredSubjects={preferredSubjects}
+      analytics={analytics}
+    />
   );
 }

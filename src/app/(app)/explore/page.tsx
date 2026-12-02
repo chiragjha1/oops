@@ -1,7 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { getAuthenticatedUserContext } from "@/lib/auth/session";
 import { signMediaBundles } from "@/lib/media/delivery";
-import { AppShell } from "@/components/nav/app-shell";
 import { ExploreClient, type ExploreVideoItem } from "@/components/explore/explore-client";
 
 export default async function ExplorePage() {
@@ -73,14 +72,12 @@ export default async function ExplorePage() {
     initialItems.length === 24 ? initialItems[initialItems.length - 1]?.createdAt ?? null : null;
 
   return (
-    <AppShell>
-      <ExploreClient
-        subjects={subjects ?? []}
-        topics={topics ?? []}
-        initialItems={initialItems}
-        initialCursor={initialCursor}
-        isAdmin={user.role === "admin"}
-      />
-    </AppShell>
+    <ExploreClient
+      subjects={subjects ?? []}
+      topics={topics ?? []}
+      initialItems={initialItems}
+      initialCursor={initialCursor}
+      isAdmin={user.role === "admin"}
+    />
   );
 }

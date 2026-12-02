@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Search, Play } from "lucide-react";
 import type { SubjectRow, TopicRow } from "@/types/domain";
@@ -91,8 +91,14 @@ export function ExploreClient({
     []
   );
 
-  // Debounced responsive search
+  const didMountRef = useRef(false);
+
+  // Debounced responsive search (skip initial mount since SSR already fetched initialItems)
   useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
     const timer = setTimeout(() => {
       void runSearch({
         q: query,

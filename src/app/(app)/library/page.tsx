@@ -1,7 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { getAuthenticatedUserContext } from "@/lib/auth/session";
 import { signMediaBundles } from "@/lib/media/delivery";
-import { AppShell } from "@/components/nav/app-shell";
 import {
   LibraryClient,
   type LibraryReviewEventItem,
@@ -195,18 +194,16 @@ export default async function LibraryPage() {
   }));
 
   return (
-    <AppShell>
-      <LibraryClient
-        userId={user.id}
-        subjects={subjects ?? []}
-        topics={topics ?? []}
-        initialSaved={initialSaved}
-        initialContinue={initialContinue}
-        initialWatched={initialWatched}
-        initialUpcoming={initialUpcoming}
-        initialHistory={initialHistory}
-        initialUploads={initialUploads}
-      />
-    </AppShell>
+    <LibraryClient
+      userId={user.id}
+      subjects={subjects ?? []}
+      topics={topics ?? []}
+      initialSaved={initialSaved}
+      initialContinue={initialContinue}
+      initialWatched={initialWatched}
+      initialUpcoming={initialUpcoming}
+      initialHistory={initialHistory}
+      initialUploads={initialUploads}
+    />
   );
 }

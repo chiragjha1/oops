@@ -50,10 +50,20 @@ html.dark {
   input,
   select,
   textarea {
+    touch-action: manipulation;
     &:focus-visible {
       outline: 2px solid var(--text-primary);
       outline-offset: 2px;
     }
+  }
+}
+
+@keyframes nav-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
   }
 }
 
@@ -92,6 +102,12 @@ html.dark {
 .btn-primary {
   background-color: var(--btn-primary-bg);
   color: var(--btn-primary-fg);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.btn-primary:active {
+  opacity: 0.78;
+  transform: scale(0.985);
 }
 
 .safe-pb {
