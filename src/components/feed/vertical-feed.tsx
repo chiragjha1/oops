@@ -136,9 +136,9 @@ export function VerticalFeed({
       : "Upload your first video.";
 
   return (
-    <div className="h-dvh w-full flex flex-col items-center justify-center bg-surface-primary md:py-4">
-      {/* Constrained mobile-first vertical viewport on desktop */}
-      <div className="relative w-full h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-2rem)] md:max-w-[430px] md:border md:border-line-subtle md:rounded-md overflow-hidden bg-black">
+    <div className="h-dvh w-full flex flex-col items-center bg-black md:bg-surface-primary">
+      {/* Edge-to-edge mobile vertical player; full-height 9:16 theater frame on desktop */}
+      <div className="relative w-full h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom,0px))] md:h-dvh md:max-w-[calc(100dvh*9/16)] md:min-w-[380px] overflow-hidden bg-black">
         {/* Compact Feed Mode Selector */}
         <header className="absolute top-0 inset-x-0 z-30 safe-pt px-4 pt-3 pb-2 bg-gradient-to-b from-black/75 to-transparent pointer-events-none">
           <div className="flex items-center justify-center gap-5 pointer-events-auto">
