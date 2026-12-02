@@ -9,11 +9,16 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "cap:sync": "npx cap sync android",
+    "cap:open": "npx cap open android"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1183.0",
     "@aws-sdk/s3-request-presigner": "^3.1183.0",
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.90.0",
     "lucide-react": "^1.0.0",
@@ -25,6 +30,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
     "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",

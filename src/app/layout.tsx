@@ -4,6 +4,7 @@ import "./globals.css";
 import { ThemeScript } from "@/components/theme/theme-script";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
+import { CapacitorBackHandler } from "@/components/pwa/capacitor-back-handler";
 import { getAppUrl } from "@/lib/env";
 
 const geistSans = Geist({
@@ -85,6 +86,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-dvh bg-surface-primary text-ink-primary antialiased selection:bg-neutral-500/20">
         <ThemeProvider>
+          <CapacitorBackHandler />
           <ServiceWorkerRegister />
           {children}
         </ThemeProvider>

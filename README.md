@@ -124,3 +124,15 @@ npm run build
    - `NEXT_PUBLIC_MAX_VIDEO_SIZE_MB`
    - Optional push variables (`NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET`)
 3. Deploy and update your Supabase Authentication **Site URL** and **Redirect URLs** to the production Vercel domain.
+
+## Android App (Capacitor)
+
+The `android/` project wraps the live production web app (`https://oops-sepia.vercel.app`) using Capacitor so the web app and Android app share the exact same Supabase and Cloudflare R2 backend.
+
+- **Build APK via GitHub Actions (no local Android Studio required)**:
+  1. Push to `https://github.com/chiragjha1/oops.git`.
+  2. Open **GitHub -> Actions -> Build Android APK** and download the `oops-android-apk` artifact (`app-debug.apk`).
+- **Build locally with Android Studio**:
+  1. Run `npm run cap:sync`
+  2. Run `npm run cap:open` and use **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**.
+

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">oops</string>
+    <string name="title_activity_main">oops</string>
+    <string name="package_name">com.oops.edu</string>
+    <string name="custom_url_scheme">com.oops.edu</string>
+</resources>
