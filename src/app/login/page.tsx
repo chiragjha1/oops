@@ -14,7 +14,6 @@ function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleLogin = async (e: FormEvent) => {
@@ -37,30 +36,6 @@ function LoginForm() {
       setErrorMessage("Unable to sign in right now.");
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setErrorMessage(null);
-    setGoogleLoading(true);
-    try {
-      const supabase = createClient();
-      const origin = window.location.origin;
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: `${origin}/auth/callback?next=${encodeURIComponent(
-            nextPath.startsWith("/") ? nextPath : "/feed"
-          )}`,
-        },
-      });
-      if (error) {
-        setErrorMessage(error.message);
-        setGoogleLoading(false);
-      }
-    } catch {
-      setErrorMessage("Unable to start Google sign-in.");
-      setGoogleLoading(false);
     }
   };
 
@@ -114,27 +89,12 @@ function LoginForm() {
 
         <button
           type="submit"
-          disabled={loading || googleLoading}
+          disabled={loading}
           className="btn-primary w-full h-11 text-sm font-medium rounded-md disabled:opacity-50 cursor-pointer"
         >
           {loading ? "Signing in..." : "Sign in"}
         </button>
       </form>
-
-      <div className="my-5 flex items-center gap-3">
-        <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-        <span className="text-xs text-ink-muted">or</span>
-        <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-      </div>
-
-      <button
-        type="button"
-        onClick={handleGoogleSignIn}
-        disabled={loading || googleLoading}
-        className="w-full h-11 text-sm font-medium border border-line-strong bg-surface-primary text-ink-primary hover:bg-surface-secondary rounded-md disabled:opacity-50 cursor-pointer"
-      >
-        {googleLoading ? "Connecting..." : "Continue with Google"}
-      </button>
 
       <p className="mt-6 text-sm text-ink-secondary">
         No account?{" "}

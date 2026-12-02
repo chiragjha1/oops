@@ -515,6 +515,7 @@ export function FeedVideoCard({
           }}
           onWaiting={() => setBuffering(true)}
           onCanPlay={() => setBuffering(false)}
+          onPlaying={() => setBuffering(false)}
           onError={() => void handleVideoError()}
           className={`w-full h-full ${isPortrait ? "object-cover" : "object-contain"} cursor-pointer touch-pan-y`}
         >
@@ -543,8 +544,8 @@ export function FeedVideoCard({
         </div>
       )}
 
-      {/* Center Play Indicator (only while paused) */}
-      {mountMedia && !isPlaying && gateDismissed && !mediaError && (
+      {/* Center Play Indicator (only while paused & not buffering) */}
+      {mountMedia && !isPlaying && !buffering && gateDismissed && !mediaError && (
         <button
           type="button"
           onClick={togglePlayPause}
@@ -555,10 +556,12 @@ export function FeedVideoCard({
         </button>
       )}
 
-      {buffering && isPlaying && (
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 px-3 py-1 bg-black/70 text-xs rounded pointer-events-none">
-          Buffering...
-        </div>
+      {buffering && isActive && gateDismissed && !mediaError && (
+        <div
+          role="status"
+          aria-label="Loading video"
+          className="absolute inset-0 m-auto w-9 h-9 rounded-full border-2 border-white/25 border-t-white animate-spin pointer-events-none"
+        />
       )}
 
       {mediaError && (
