@@ -8,6 +8,7 @@ import {
   Flag,
   Gauge,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Play,
   RotateCcw,
@@ -20,6 +21,7 @@ import { createClient } from "@/lib/supabase/client";
 import { formatDuration } from "@/lib/videos/validation";
 import { RecallPanel } from "./recall-panel";
 import { ReportModal } from "./report-modal";
+import { CommentsSheet } from "./comments-sheet";
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -75,6 +77,7 @@ export function FeedVideoCard({
   const [recallNotice, setRecallNotice] = useState<string | null>(null);
 
   const [recallSheetOpen, setRecallSheetOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
 
   const recalledThisViewRef = useRef(false);
@@ -163,7 +166,7 @@ export function FeedVideoCard({
     const el = videoRef.current;
     if (!el) return;
 
-    if (!isActive || recallSheetOpen || reportOpen) {
+    if (!isActive || recallSheetOpen || commentsOpen || reportOpen) {
       if (!el.paused) {
         el.pause();
         flushWatchProgress(false);
@@ -185,6 +188,7 @@ export function FeedVideoCard({
   }, [
     isActive,
     recallSheetOpen,
+    commentsOpen,
     reportOpen,
     autoplay,
     flushWatchProgress,
@@ -644,6 +648,16 @@ export function FeedVideoCard({
 
             <button
               type="button"
+              onClick={() => setCommentsOpen(true)}
+              aria-label="Comments"
+              className="flex flex-col items-center gap-0.5 text-[11px] text-white/90 hover:text-white cursor-pointer min-w-[40px]"
+            >
+              <MessageSquare className="w-5 h-5" strokeWidth={1.75} />
+              <span>Comments</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleToggleBookmark()}
               aria-label={bookmarked ? "Remove bookmark" : "Save video"}
               className="flex flex-col items-center gap-0.5 text-[11px] text-white/90 hover:text-white cursor-pointer min-w-[40px]"
@@ -739,6 +753,15 @@ export function FeedVideoCard({
             setTimeout(() => setRecallNotice(null), 2500);
             onRecallSubmitted?.(video.id);
           }}
+        />
+      )}
+
+      {/* Comments & Replies Sheet */}
+      {commentsOpen && (
+        <CommentsSheet
+          videoId={video.id}
+          videoTitle={video.title}
+          onClose={() => setCommentsOpen(false)}
         />
       )}
 
