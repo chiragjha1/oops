@@ -29,7 +29,7 @@ export function VerticalFeed({
   const [activeIndex, setActiveIndex] = useState(0);
   const [loadingMode, setLoadingMode] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(initialItems.length >= 8);
+  const [hasMore, setHasMore] = useState(initialItems.length > 0);
   const [globalMuted, setGlobalMuted] = useState(false);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -53,7 +53,7 @@ export function VerticalFeed({
       if (res.ok) {
         const data = (await res.json()) as { items: FeedVideoItem[] };
         setItems(data.items);
-        setHasMore(data.items.length >= 8);
+        setHasMore(data.items.length > 0);
       }
     } finally {
       setLoadingMode(false);
@@ -61,29 +61,55 @@ export function VerticalFeed({
   }, []);
 
   const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore || loadingMode) return;
+    if (loadingMore || !hasMore || loadingMode || itemsRef.current.length === 0) return;
     setLoadingMore(true);
     try {
-      const exclude = itemsRef.current.map((i) => i.id).join(",");
+      const currentItems = itemsRef.current;
+      const excludeAll = Array.from(new Set(currentItems.map((i) => i.id))).join(",");
       const res = await fetch(
-        `/api/feed?mode=${mode}&limit=10&exclude=${encodeURIComponent(exclude)}`
+        `/api/feed?mode=${mode}&limit=10&exclude=${encodeURIComponent(excludeAll)}`
       );
       if (res.ok) {
         const data = (await res.json()) as { items: FeedVideoItem[] };
-        if (data.items.length === 0) {
-          setHasMore(false);
-        } else {
+        if (data.items.length > 0) {
           setItems((prev) => {
             const seen = new Set(prev.map((p) => p.id));
             const additions = data.items.filter((d) => !seen.has(d.id));
             return [...prev, ...additions];
           });
+          return;
+        }
+
+        // All unique videos have been reached: recycle oldest / recall-priority concepts
+        // excluding only the most recent 1-2 items to avoid immediate back-to-back repeats
+        const tailCount = currentItems.length > 2 ? 2 : currentItems.length > 1 ? 1 : 0;
+        const recentTail = currentItems
+          .slice(-tailCount)
+          .map((i) => i.id)
+          .join(",");
+        const recycleRes = await fetch(
+          `/api/feed?mode=${mode}&limit=10&recycle=1&exclude=${encodeURIComponent(recentTail)}`
+        );
+        if (recycleRes.ok) {
+          const recycleData = (await recycleRes.json()) as { items: FeedVideoItem[] };
+          if (recycleData.items.length > 0) {
+            setItems((prev) => [...prev, ...recycleData.items]);
+          } else {
+            setHasMore(false);
+          }
         }
       }
     } finally {
       setLoadingMore(false);
     }
   }, [hasMore, loadingMode, loadingMore, mode]);
+
+  // Ensure initial short lists preload the next cycle proactively
+  useEffect(() => {
+    if (items.length > 0 && activeIndex >= items.length - 3) {
+      void loadMore();
+    }
+  }, [activeIndex, items.length, loadMore]);
 
   const handleScroll = () => {
     const el = scrollerRef.current;
@@ -193,7 +219,7 @@ export function VerticalFeed({
             className="w-full h-full overflow-y-scroll feed-snap-container no-scrollbar"
           >
             {items.map((item, idx) => (
-              <div key={item.id} className="w-full h-full feed-snap-item">
+              <div key={`${item.id}-${idx}`} className="w-full h-full feed-snap-item">
                 <FeedVideoCard
                   video={item}
                   userId={userId}
@@ -205,8 +231,8 @@ export function VerticalFeed({
                   onToggleGlobalMute={() => setGlobalMuted((prev) => !prev)}
                   onRecallSubmitted={(videoId) => {
                     setItems((prev) =>
-                      prev.map((v) =>
-                        v.id === videoId ? { ...v, isDueReview: false } : v
+                      prev.map((v, i) =>
+                        v.id === videoId && i === idx ? { ...v, isDueReview: false } : v
                       )
                     );
                   }}

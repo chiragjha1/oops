@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
 
   const rawLimit = Number(searchParams.get("limit") ?? "12");
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 30) : 12;
+  const recycle = searchParams.get("recycle") === "1";
 
   const [{ data: profile }, { data: prefs }] = await Promise.all([
     supabase.from("profiles").select("semester").eq("id", user.id).maybeSingle(),
@@ -45,6 +46,7 @@ export async function GET(request: NextRequest) {
     dailyNewLimit: prefs?.daily_new_limit ?? 10,
     excludeIds,
     limit,
+    recycle,
   });
 
   return NextResponse.json({ items });

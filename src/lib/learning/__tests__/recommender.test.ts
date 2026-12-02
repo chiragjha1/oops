@@ -148,4 +148,54 @@ describe("Feed recommender", () => {
     expect(newOnly).toHaveLength(1);
     expect(newOnly[0]?.videoId).toBe("watched-unassessed");
   });
+
+  it("recycles recall-priority and oldest concepts when all videos are finished", () => {
+    const now = new Date("2026-02-15T12:00:00Z");
+
+    const candidates: RecommenderCandidate[] = [
+      makeCandidate({
+        videoId: "newer-unassessed",
+        createdAt: "2026-02-10T00:00:00Z",
+      }),
+      makeCandidate({
+        videoId: "oldest-unassessed",
+        createdAt: "2026-01-01T00:00:00Z",
+      }),
+      makeCandidate({
+        videoId: "soonest-recall",
+        learningState: {
+          state: 2,
+          due: "2026-02-16T12:00:00Z",
+          stability: 2,
+          difficulty: 6,
+          scheduledDays: 1,
+          reps: 2,
+          lapses: 1,
+          lastReview: "2026-02-15T08:00:00Z",
+        },
+      }),
+      makeCandidate({
+        videoId: "just-seen-tail",
+        createdAt: "2026-02-14T00:00:00Z",
+      }),
+    ];
+
+    const recycled = selectFeedCandidates(candidates, {
+      mode: "for-you",
+      now,
+      preferredSubjectIds: [],
+      userSemester: 4,
+      dailyNewLimit: 10,
+      newConceptsStartedToday: 0,
+      excludeVideoIds: new Set(["just-seen-tail"]),
+      recycle: true,
+      limit: 10,
+    });
+
+    expect(recycled.map((c) => c.videoId)).toEqual([
+      "soonest-recall",
+      "oldest-unassessed",
+      "newer-unassessed",
+    ]);
+  });
 });

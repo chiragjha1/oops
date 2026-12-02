@@ -33,6 +33,7 @@ export interface RecommenderContext {
   excludeVideoIds?: Set<string>;
   recentCooldownMinutes?: number;
   limit?: number;
+  recycle?: boolean;
 }
 
 const MS_PER_MINUTE = 60_000;
@@ -113,7 +114,10 @@ export function selectFeedCandidates<T extends RecommenderCandidate>(
   const preferredSet = new Set(ctx.preferredSubjectIds);
   const excludeSet = ctx.excludeVideoIds ?? new Set<string>();
 
-  const filtered = candidates.filter((c) => !excludeSet.has(c.videoId));
+  let filtered = candidates.filter((c) => !excludeSet.has(c.videoId));
+  if (ctx.recycle && filtered.length === 0 && candidates.length > 0) {
+    filtered = candidates;
+  }
 
   const dueQueue: T[] = [];
   const cooldownDueQueue: T[] = [];
@@ -151,6 +155,43 @@ export function selectFeedCandidates<T extends RecommenderCandidate>(
       scoreNewVideo(b, nowMs, preferredSet, ctx.userSemester) -
       scoreNewVideo(a, nowMs, preferredSet, ctx.userSemester)
   );
+
+  // When recycling after all unique videos have been seen, prioritize:
+  // 1) concepts due or needing recall (soonest due / lowest stability / most lapses)
+  // 2) oldest watched/reviewed or oldest uploaded videos
+  if (ctx.recycle) {
+    const recallOrdered = [...futureReviewedQueue].sort((a, b) => {
+      const aDue = new Date(a.learningState!.due).getTime();
+      const bDue = new Date(b.learningState!.due).getTime();
+      if (aDue !== bDue) return aDue - bDue;
+      const aLast = a.learningState?.lastReview
+        ? new Date(a.learningState.lastReview).getTime()
+        : 0;
+      const bLast = b.learningState?.lastReview
+        ? new Date(b.learningState.lastReview).getTime()
+        : 0;
+      return aLast - bLast;
+    });
+
+    const oldestUnassessed = [...newQueue].sort((a, b) => {
+      const aTime = a.watchProgress?.lastWatchedAt
+        ? new Date(a.watchProgress.lastWatchedAt).getTime()
+        : new Date(a.createdAt).getTime();
+      const bTime = b.watchProgress?.lastWatchedAt
+        ? new Date(b.watchProgress.lastWatchedAt).getTime()
+        : new Date(b.createdAt).getTime();
+      return aTime - bTime;
+    });
+
+    const recycled =
+      ctx.mode === "review"
+        ? [...dueQueue, ...cooldownDueQueue, ...recallOrdered]
+        : ctx.mode === "new"
+        ? [...oldestUnassessed]
+        : [...dueQueue, ...recallOrdered, ...oldestUnassessed, ...cooldownDueQueue];
+
+    return recycled.slice(0, limit);
+  }
 
   if (ctx.mode === "review") {
     const combined = dueQueue.length > 0 ? dueQueue : cooldownDueQueue;

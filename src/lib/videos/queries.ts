@@ -161,6 +161,7 @@ export async function fetchFeedVideos(params: {
   dailyNewLimit: number;
   excludeIds?: string[];
   limit?: number;
+  recycle?: boolean;
 }): Promise<FeedVideoItem[]> {
   const now = new Date();
   const todayUtcStart = new Date(
@@ -263,6 +264,7 @@ export async function fetchFeedVideos(params: {
     newConceptsStartedToday: newTodayCount ?? 0,
     excludeVideoIds: new Set(params.excludeIds ?? []),
     limit,
+    recycle: params.recycle,
   });
 
   return hydrateFeedVideos(
