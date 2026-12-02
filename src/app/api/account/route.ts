@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isR2Configured } from "@/lib/env";
+import { isR2ObjectKey } from "@/lib/media/delivery";
+import { deleteR2Objects } from "@/lib/storage/r2";
 
 export async function DELETE() {
   const supabase = await createClient();
@@ -28,14 +31,29 @@ export async function DELETE() {
     .eq("uploader_id", user.id);
 
   if (videos && videos.length > 0) {
-    const videoPaths = videos.map((v) => v.storage_path).filter(Boolean);
-    const thumbPaths = videos.map((v) => v.thumbnail_path).filter((p): p is string => Boolean(p));
-    const captionPaths = videos.map((v) => v.caption_path).filter((p): p is string => Boolean(p));
+    const allPaths = videos.flatMap((v) =>
+      [v.storage_path, v.thumbnail_path, v.caption_path].filter((p): p is string => Boolean(p))
+    );
+    const r2Keys = allPaths.filter(isR2ObjectKey);
+
+    const legacyVideos = videos
+      .map((v) => v.storage_path)
+      .filter((p): p is string => Boolean(p))
+      .filter((p) => !isR2ObjectKey(p));
+    const legacyThumbs = videos
+      .map((v) => v.thumbnail_path)
+      .filter((p): p is string => Boolean(p))
+      .filter((p) => !isR2ObjectKey(p));
+    const legacyCaptions = videos
+      .map((v) => v.caption_path)
+      .filter((p): p is string => Boolean(p))
+      .filter((p) => !isR2ObjectKey(p));
 
     await Promise.all([
-      videoPaths.length > 0 ? admin.storage.from("videos").remove(videoPaths) : Promise.resolve(),
-      thumbPaths.length > 0 ? admin.storage.from("thumbnails").remove(thumbPaths) : Promise.resolve(),
-      captionPaths.length > 0 ? admin.storage.from("captions").remove(captionPaths) : Promise.resolve(),
+      r2Keys.length > 0 && isR2Configured() ? deleteR2Objects(r2Keys) : Promise.resolve(),
+      legacyVideos.length > 0 ? admin.storage.from("videos").remove(legacyVideos) : Promise.resolve(),
+      legacyThumbs.length > 0 ? admin.storage.from("thumbnails").remove(legacyThumbs) : Promise.resolve(),
+      legacyCaptions.length > 0 ? admin.storage.from("captions").remove(legacyCaptions) : Promise.resolve(),
     ]);
   }
 

@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isR2Configured } from "@/lib/env";
+import { isR2ObjectKey } from "@/lib/media/delivery";
+import { deleteR2Objects } from "@/lib/storage/r2";
 
 export async function PATCH(
   request: NextRequest,
@@ -92,15 +95,26 @@ export async function PATCH(
     .maybeSingle();
 
   if (video) {
+    const r2Keys: string[] = [];
+    const legacyTasks: Array<Promise<unknown>> = [];
     const admin = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : supabase;
+
+    if (video.storage_path) {
+      if (isR2ObjectKey(video.storage_path)) r2Keys.push(video.storage_path);
+      else legacyTasks.push(admin.storage.from("videos").remove([video.storage_path]));
+    }
+    if (video.thumbnail_path) {
+      if (isR2ObjectKey(video.thumbnail_path)) r2Keys.push(video.thumbnail_path);
+      else legacyTasks.push(admin.storage.from("thumbnails").remove([video.thumbnail_path]));
+    }
+    if (video.caption_path) {
+      if (isR2ObjectKey(video.caption_path)) r2Keys.push(video.caption_path);
+      else legacyTasks.push(admin.storage.from("captions").remove([video.caption_path]));
+    }
+
     await Promise.all([
-      video.storage_path ? admin.storage.from("videos").remove([video.storage_path]) : Promise.resolve(),
-      video.thumbnail_path
-        ? admin.storage.from("thumbnails").remove([video.thumbnail_path])
-        : Promise.resolve(),
-      video.caption_path
-        ? admin.storage.from("captions").remove([video.caption_path])
-        : Promise.resolve(),
+      r2Keys.length > 0 && isR2Configured() ? deleteR2Objects(r2Keys) : Promise.resolve(),
+      ...legacyTasks,
     ]);
     await supabase.from("videos").delete().eq("id", video.id);
   }

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
+import { isR2Configured } from "@/lib/env";
+import { signR2GetUrl } from "@/lib/storage/r2";
 
 const DEFAULT_SIGNED_URL_TTL_SECONDS = 3600;
 
@@ -16,9 +18,17 @@ export interface MediaPathInput {
   captionPath: string | null;
 }
 
+export function isR2ObjectKey(path: string): boolean {
+  return (
+    path.startsWith("videos/") ||
+    path.startsWith("thumbnails/") ||
+    path.startsWith("captions/")
+  );
+}
+
 /**
- * Isolated media-delivery layer over private Supabase Storage buckets.
- * Can be replaced with CDN/HLS signing later without touching UI or domain layers.
+ * Isolated media-delivery layer backed by Cloudflare R2 presigned URLs
+ * (with graceful fallback to Supabase Storage for any legacy pre-R2 paths).
  */
 export async function signMediaBundles(
   supabase: SupabaseClient<Database>,
@@ -28,42 +38,91 @@ export async function signMediaBundles(
   const result = new Map<string, SignedMediaBundle>();
   if (items.length === 0) return result;
 
-  const videoPaths = items.map((i) => i.storagePath).filter(Boolean);
-  const thumbPaths = items.map((i) => i.thumbnailPath).filter((p): p is string => Boolean(p));
-  const captionPaths = items.map((i) => i.captionPath).filter((p): p is string => Boolean(p));
+  const r2Enabled = isR2Configured();
 
-  const [videoSigned, thumbSigned, captionSigned] = await Promise.all([
-    videoPaths.length > 0
-      ? supabase.storage.from("videos").createSignedUrls(videoPaths, ttlSeconds)
+  const legacyVideoPaths: string[] = [];
+  const legacyThumbPaths: string[] = [];
+  const legacyCaptionPaths: string[] = [];
+
+  const r2SignTasks: Array<Promise<readonly [string, string]>> = [];
+
+  const queueSign = (
+    key: string,
+    legacyBucketList: string[],
+    mapTag: string
+  ) => {
+    if (r2Enabled && isR2ObjectKey(key)) {
+      r2SignTasks.push(
+        signR2GetUrl(key, ttlSeconds)
+          .then((url) => [mapTag, url] as const)
+          .catch(() => [mapTag, ""] as const)
+      );
+    } else {
+      legacyBucketList.push(key);
+    }
+  };
+
+  for (const item of items) {
+    if (item.storagePath) {
+      queueSign(item.storagePath, legacyVideoPaths, `v:${item.storagePath}`);
+    }
+    if (item.thumbnailPath) {
+      queueSign(item.thumbnailPath, legacyThumbPaths, `t:${item.thumbnailPath}`);
+    }
+    if (item.captionPath) {
+      queueSign(item.captionPath, legacyCaptionPaths, `c:${item.captionPath}`);
+    }
+  }
+
+  const [r2Results, videoSigned, thumbSigned, captionSigned] = await Promise.all([
+    Promise.all(r2SignTasks),
+    legacyVideoPaths.length > 0
+      ? supabase.storage.from("videos").createSignedUrls(legacyVideoPaths, ttlSeconds)
       : Promise.resolve({ data: [], error: null }),
-    thumbPaths.length > 0
-      ? supabase.storage.from("thumbnails").createSignedUrls(thumbPaths, ttlSeconds)
+    legacyThumbPaths.length > 0
+      ? supabase.storage.from("thumbnails").createSignedUrls(legacyThumbPaths, ttlSeconds)
       : Promise.resolve({ data: [], error: null }),
-    captionPaths.length > 0
-      ? supabase.storage.from("captions").createSignedUrls(captionPaths, ttlSeconds)
+    legacyCaptionPaths.length > 0
+      ? supabase.storage.from("captions").createSignedUrls(legacyCaptionPaths, ttlSeconds)
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  const videoMap = new Map<string, string>();
+  const r2Map = new Map<string, string>();
+  for (const [tag, url] of r2Results) {
+    if (url) r2Map.set(tag, url);
+  }
+
+  const legacyVideoMap = new Map<string, string>();
   for (const row of videoSigned.data ?? []) {
-    if (row.path && row.signedUrl) videoMap.set(row.path, row.signedUrl);
+    if (row.path && row.signedUrl) legacyVideoMap.set(row.path, row.signedUrl);
   }
 
-  const thumbMap = new Map<string, string>();
+  const legacyThumbMap = new Map<string, string>();
   for (const row of thumbSigned.data ?? []) {
-    if (row.path && row.signedUrl) thumbMap.set(row.path, row.signedUrl);
+    if (row.path && row.signedUrl) legacyThumbMap.set(row.path, row.signedUrl);
   }
 
-  const captionMap = new Map<string, string>();
+  const legacyCaptionMap = new Map<string, string>();
   for (const row of captionSigned.data ?? []) {
-    if (row.path && row.signedUrl) captionMap.set(row.path, row.signedUrl);
+    if (row.path && row.signedUrl) legacyCaptionMap.set(row.path, row.signedUrl);
   }
 
   for (const item of items) {
     result.set(item.id, {
-      videoUrl: videoMap.get(item.storagePath) ?? null,
-      thumbnailUrl: item.thumbnailPath ? thumbMap.get(item.thumbnailPath) ?? null : null,
-      captionUrl: item.captionPath ? captionMap.get(item.captionPath) ?? null : null,
+      videoUrl:
+        r2Map.get(`v:${item.storagePath}`) ??
+        legacyVideoMap.get(item.storagePath) ??
+        null,
+      thumbnailUrl: item.thumbnailPath
+        ? r2Map.get(`t:${item.thumbnailPath}`) ??
+          legacyThumbMap.get(item.thumbnailPath) ??
+          null
+        : null,
+      captionUrl: item.captionPath
+        ? r2Map.get(`c:${item.captionPath}`) ??
+          legacyCaptionMap.get(item.captionPath) ??
+          null
+        : null,
     });
   }
 

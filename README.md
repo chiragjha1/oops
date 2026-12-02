@@ -39,10 +39,32 @@ Run the SQL migrations in order in your Supabase project's **SQL Editor** (or vi
 1. `supabase/migrations/0001_initial_schema.sql`
 2. `supabase/migrations/0002_storage_and_rpc.sql`
 
-### Storage & Resumable Uploads
+### Cloudflare R2 Private Media Storage
 
-- `0002_storage_and_rpc.sql` creates three **private** buckets: `videos`, `thumbnails`, and `captions`, with Row Level Security policies restricting read access to authenticated users for published/owned videos and writes to file owners.
-- Verify in **Supabase Dashboard -> Storage -> Policies / Settings** that the `videos` bucket file size limit matches `NEXT_PUBLIC_MAX_VIDEO_SIZE_MB` and your Supabase plan tier.
+All videos, thumbnails, and captions are stored in a private **Cloudflare R2** bucket and served via short-lived presigned URLs (with `Range` support for seeking and zero egress fees).
+
+1. Create a private R2 bucket in **Cloudflare Dashboard -> R2 Object Storage** (do not enable public access).
+2. Create an R2 API Token with **Object Read & Write** permissions for that bucket and note:
+   - `R2_ACCOUNT_ID`
+   - `R2_ACCESS_KEY_ID`
+   - `R2_SECRET_ACCESS_KEY`
+   - `R2_BUCKET_NAME`
+3. In the R2 bucket's **Settings -> CORS Policy**, add:
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "https://oops-sepia.vercel.app",
+      "http://localhost:3000"
+    ],
+    "AllowedMethods": ["GET", "PUT", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
 
 ### Authentication & Google OAuth
 

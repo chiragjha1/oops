@@ -18,10 +18,10 @@ import {
 import {
   captureVideoFrame,
   probeVideoMetadata,
-  startResumableStorageUpload,
+  startR2Upload,
   type ResumableUploadHandle,
   type VideoMetadataProbe,
-} from "@/lib/upload/tus-upload";
+} from "@/lib/upload/r2-upload";
 import type { SubjectRow, TopicRow } from "@/types/domain";
 
 interface RecallDraft {
@@ -275,7 +275,7 @@ export function UploadWorkspace({
     const supabase = createClient();
     const videoId = singleVideoId ?? crypto.randomUUID();
     const ext = videoFile.name.split(".").pop()?.toLowerCase() || "mp4";
-    const storagePath = singleStoragePath ?? `${userId}/${videoId}/video.${ext}`;
+    const storagePath = singleStoragePath ?? `videos/${userId}/${videoId}/video.${ext}`;
 
     setSingleVideoId(videoId);
     setSingleStoragePath(storagePath);
@@ -313,10 +313,10 @@ export function UploadWorkspace({
         }
       }
 
-      // 1. Upload video via resumable TUS directly to Supabase Storage
-      const videoHandle = startResumableStorageUpload({
-        bucket: "videos",
-        objectPath: storagePath,
+      // 1. Upload video directly to Cloudflare R2
+      const videoHandle = startR2Upload({
+        kind: "videos",
+        objectKey: storagePath,
         file: videoFile,
         contentType: videoFile.type,
         onProgress: (uploaded, total) => {
@@ -329,22 +329,27 @@ export function UploadWorkspace({
       await videoHandle.promise;
       singleUploadHandleRef.current = null;
 
-      // 2. Upload thumbnail (custom or captured frame)
+      // 2. Upload thumbnail directly to Cloudflare R2
       let thumbnailPath: string | null = null;
       const thumbBlob: Blob | null = customThumbFile ?? capturedThumbBlob;
       if (thumbBlob) {
         const thumbType = customThumbFile?.type || "image/jpeg";
-        const thumbExt = thumbType === "image/png" ? "png" : thumbType === "image/webp" ? "webp" : "jpg";
-        thumbnailPath = `${userId}/${videoId}/thumb.${thumbExt}`;
-        const { error: thumbErr } = await supabase.storage
-          .from("thumbnails")
-          .upload(thumbnailPath, thumbBlob, { contentType: thumbType, upsert: true });
-        if (thumbErr) {
+        const thumbExt =
+          thumbType === "image/png" ? "png" : thumbType === "image/webp" ? "webp" : "jpg";
+        thumbnailPath = `thumbnails/${userId}/${videoId}/thumb.${thumbExt}`;
+        try {
+          await startR2Upload({
+            kind: "thumbnails",
+            objectKey: thumbnailPath,
+            file: thumbBlob,
+            contentType: thumbType,
+          }).promise;
+        } catch {
           thumbnailPath = null;
         }
       }
 
-      // 3. Upload optional captions (convert SRT -> WebVTT if needed)
+      // 3. Upload optional captions directly to Cloudflare R2 (convert SRT -> WebVTT if needed)
       let captionPath: string | null = null;
       if (captionFile) {
         let vttContent = await captionFile.text();
@@ -354,12 +359,16 @@ export function UploadWorkspace({
         ) {
           vttContent = convertSrtToVtt(vttContent);
         }
-        captionPath = `${userId}/${videoId}/captions.vtt`;
+        captionPath = `captions/${userId}/${videoId}/captions.vtt`;
         const vttBlob = new Blob([vttContent], { type: "text/vtt" });
-        const { error: capErr } = await supabase.storage
-          .from("captions")
-          .upload(captionPath, vttBlob, { contentType: "text/vtt", upsert: true });
-        if (capErr) {
+        try {
+          await startR2Upload({
+            kind: "captions",
+            objectKey: captionPath,
+            file: vttBlob,
+            contentType: "text/vtt",
+          }).promise;
+        } catch {
           captionPath = null;
         }
       }
@@ -556,7 +565,7 @@ export function UploadWorkspace({
     const supabase = createClient();
     const videoId = item.videoId ?? crypto.randomUUID();
     const ext = item.file.name.split(".").pop()?.toLowerCase() || "mp4";
-    const storagePath = item.storagePath ?? `${userId}/${videoId}/video.${ext}`;
+    const storagePath = item.storagePath ?? `videos/${userId}/${videoId}/video.${ext}`;
 
     setBulkItems((prev) =>
       prev.map((p) =>
@@ -596,9 +605,9 @@ export function UploadWorkspace({
         if (insertErr) throw new Error(insertErr.message);
       }
 
-      const handle = startResumableStorageUpload({
-        bucket: "videos",
-        objectPath: storagePath,
+      const handle = startR2Upload({
+        kind: "videos",
+        objectKey: storagePath,
         file: item.file,
         contentType: item.file.type,
         onProgress: (uploaded, total) => {
@@ -614,15 +623,17 @@ export function UploadWorkspace({
       await handle.promise;
       bulkHandlesRef.current.delete(item.localId);
 
-      // Capture frame thumbnail
+      // Capture frame thumbnail & upload to R2
       let thumbnailPath: string | null = null;
       try {
         const frame = await captureVideoFrame(item.file, Math.min(1, item.meta.durationSeconds * 0.2));
-        thumbnailPath = `${userId}/${videoId}/thumb.jpg`;
-        const { error: thumbErr } = await supabase.storage
-          .from("thumbnails")
-          .upload(thumbnailPath, frame, { contentType: "image/jpeg", upsert: true });
-        if (thumbErr) thumbnailPath = null;
+        thumbnailPath = `thumbnails/${userId}/${videoId}/thumb.jpg`;
+        await startR2Upload({
+          kind: "thumbnails",
+          objectKey: thumbnailPath,
+          file: frame,
+          contentType: "image/jpeg",
+        }).promise;
       } catch {
         thumbnailPath = null;
       }
