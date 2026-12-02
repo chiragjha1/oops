@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export interface VideoCommentItem {
   id: string;
@@ -102,6 +103,17 @@ export async function POST(
     );
   }
 
+  // Enforce video readability via user-scoped RLS before inserting
+  const { data: accessibleVideo } = await supabase
+    .from("videos")
+    .select("id")
+    .eq("id", videoId)
+    .maybeSingle();
+
+  if (!accessibleVideo) {
+    return NextResponse.json({ error: "Video not found." }, { status: 404 });
+  }
+
   let resolvedParentId = body.parentId?.trim() || null;
   if (resolvedParentId) {
     const { data: parent } = await supabase
@@ -119,7 +131,8 @@ export async function POST(
     }
   }
 
-  const { data: inserted, error } = await supabase
+  const writer = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : supabase;
+  const { data: inserted, error } = await writer
     .from("video_comments")
     .insert({
       video_id: videoId,

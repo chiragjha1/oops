@@ -25,6 +25,25 @@ create trigger trg_video_comments_updated_at
 
 alter table public.video_comments enable row level security;
 
+create or replace function public.comment_belongs_to_video(
+  p_comment_id uuid,
+  p_video_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.video_comments
+    where id = p_comment_id
+      and video_id = p_video_id
+  );
+$$;
+
+drop policy if exists "video_comments_select_readable_video" on public.video_comments;
 create policy "video_comments_select_readable_video"
   on public.video_comments for select
   to authenticated
@@ -40,6 +59,7 @@ create policy "video_comments_select_readable_video"
     )
   );
 
+drop policy if exists "video_comments_insert_authenticated" on public.video_comments;
 create policy "video_comments_insert_authenticated"
   on public.video_comments for insert
   to authenticated
@@ -55,20 +75,18 @@ create policy "video_comments_insert_authenticated"
     )
     and (
       parent_id is null
-      or exists (
-        select 1 from public.video_comments pc
-        where pc.id = parent_id
-          and pc.video_id = video_id
-      )
+      or public.comment_belongs_to_video(parent_id, video_id)
     )
   );
 
+drop policy if exists "video_comments_update_own" on public.video_comments;
 create policy "video_comments_update_own"
   on public.video_comments for update
   to authenticated
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+drop policy if exists "video_comments_delete_own_or_admin" on public.video_comments;
 create policy "video_comments_delete_own_or_admin"
   on public.video_comments for delete
   to authenticated
