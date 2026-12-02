@@ -183,6 +183,10 @@ export function CommentsSheet({
               <div className="h-4 w-1/4 bg-surface-secondary rounded" />
               <div className="h-10 w-5/6 bg-surface-secondary rounded" />
             </div>
+          ) : error && topLevel.length === 0 ? (
+            <p className="py-12 text-center text-sm text-ink-secondary">
+              Unable to load comments.
+            </p>
           ) : topLevel.length === 0 ? (
             <p className="py-12 text-center text-sm text-ink-secondary">
               No comments yet.

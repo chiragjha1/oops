@@ -42,7 +42,10 @@ export async function GET(
   ]);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error.message.includes("schema cache")
+      ? "Run 0004_video_comments.sql in Supabase SQL Editor to enable comments."
+      : error.message;
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 
   const isAdmin = profile?.role === "admin";
@@ -133,10 +136,11 @@ export async function POST(
     .single();
 
   if (error || !inserted) {
-    return NextResponse.json(
-      { error: error?.message || "Unable to post comment." },
-      { status: 500 }
-    );
+    const rawMsg = error?.message || "Unable to post comment.";
+    const message = rawMsg.includes("schema cache")
+      ? "Run 0004_video_comments.sql in Supabase SQL Editor to enable comments."
+      : rawMsg;
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 
   const row = inserted as unknown as {
@@ -190,7 +194,10 @@ export async function DELETE(
     .eq("video_id", videoId);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error.message.includes("schema cache")
+      ? "Run 0004_video_comments.sql in Supabase SQL Editor to enable comments."
+      : error.message;
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true });

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Search, Play } from "lucide-react";
+import { Search, Play, SlidersHorizontal, X } from "lucide-react";
 import type { SubjectRow, TopicRow } from "@/types/domain";
 import { formatDuration } from "@/lib/videos/validation";
 
@@ -43,6 +43,9 @@ export function ExploreClient({
   const [cursor, setCursor] = useState<string | null>(initialCursor);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const hasFilterDrawerActive = Boolean(semester || activeTag);
 
   const visibleTopics = useMemo(
     () => (subjectId ? topics.filter((t) => t.subject_id === subjectId) : []),
@@ -127,16 +130,32 @@ export function ExploreClient({
 
       {/* Search & Filters */}
       <div className="space-y-3">
-        <div className="relative">
-          <Search className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search titles, tags, or uploaders"
-            aria-label="Search videos"
-            className="w-full h-11 pl-10 pr-3 text-sm bg-surface-primary border border-line-strong rounded-md"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search titles, tags, or uploaders"
+              aria-label="Search videos"
+              className="w-full h-11 pl-10 pr-3 text-sm bg-surface-primary border border-line-strong rounded-md"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(true)}
+            aria-label="Filter videos"
+            className={`h-11 px-3.5 inline-flex items-center gap-2 text-xs font-medium border rounded-md shrink-0 cursor-pointer ${
+              hasFilterDrawerActive
+                ? "btn-primary border-transparent"
+                : "border-line-strong bg-surface-primary text-ink-primary hover:bg-surface-secondary"
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>Filter</span>
+          </button>
         </div>
 
         {/* Hierarchical Subject -> Topic navigation */}
@@ -206,32 +225,181 @@ export function ExploreClient({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            aria-label="Filter by semester"
-            value={semester}
-            onChange={(e) => setSemester(e.target.value)}
-            className="h-9 px-2.5 text-xs bg-surface-primary border border-line-strong rounded-md"
-          >
-            <option value="">All semesters</option>
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <option key={n} value={n}>
-                Semester {n}
-              </option>
-            ))}
-          </select>
-
-          {activeTag && (
-            <button
-              type="button"
-              onClick={() => setActiveTag("")}
-              className="text-xs px-2.5 py-1 border border-line-strong rounded cursor-pointer"
-            >
-              Tag: {activeTag} ×
-            </button>
-          )}
-        </div>
+        {(semester || activeTag) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {semester && (
+              <button
+                type="button"
+                onClick={() => setSemester("")}
+                className="text-xs px-2.5 py-1 border border-line-strong rounded cursor-pointer"
+              >
+                Semester {semester} ×
+              </button>
+            )}
+            {activeTag && (
+              <button
+                type="button"
+                onClick={() => setActiveTag("")}
+                className="text-xs px-2.5 py-1 border border-line-strong rounded cursor-pointer"
+              >
+                #{activeTag} ×
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Filter Sheet / Modal */}
+      {filtersOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-end md:items-center justify-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Filter videos"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFiltersOpen(false);
+          }}
+        >
+          <div className="w-full md:max-w-md bg-surface-primary text-ink-primary border-t md:border border-line-strong rounded-t-lg md:rounded-md p-5 space-y-5 safe-pb max-h-[85dvh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">Filter</h2>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen(false)}
+                aria-label="Close filters"
+                className="p-1.5 text-ink-secondary hover:text-ink-primary cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <span className="block text-xs font-medium text-ink-secondary">Semester</span>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSemester("")}
+                  className={`h-9 text-xs border rounded-md cursor-pointer ${
+                    semester === ""
+                      ? "btn-primary border-transparent font-medium"
+                      : "border-line-subtle text-ink-secondary hover:text-ink-primary"
+                  }`}
+                >
+                  All
+                </button>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setSemester(String(n))}
+                    className={`h-9 text-xs border rounded-md cursor-pointer ${
+                      semester === String(n)
+                        ? "btn-primary border-transparent font-medium"
+                        : "border-line-subtle text-ink-secondary hover:text-ink-primary"
+                    }`}
+                  >
+                    Sem {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {subjects.length > 0 && (
+              <div className="space-y-2.5">
+                <span className="block text-xs font-medium text-ink-secondary">Subject</span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubjectId("");
+                      setTopicId("");
+                    }}
+                    className={`px-3 py-1.5 text-xs border rounded-md cursor-pointer ${
+                      subjectId === ""
+                        ? "btn-primary border-transparent font-medium"
+                        : "border-line-subtle text-ink-secondary hover:text-ink-primary"
+                    }`}
+                  >
+                    All
+                  </button>
+                  {subjects.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setSubjectId(s.id);
+                        setTopicId("");
+                      }}
+                      className={`px-3 py-1.5 text-xs border rounded-md cursor-pointer ${
+                        subjectId === s.id
+                          ? "btn-primary border-transparent font-medium"
+                          : "border-line-subtle text-ink-secondary hover:text-ink-primary"
+                      }`}
+                    >
+                      {s.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {visibleTopics.length > 0 && (
+              <div className="space-y-2.5">
+                <span className="block text-xs font-medium text-ink-secondary">Topic</span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTopicId("")}
+                    className={`px-3 py-1.5 text-xs border rounded-md cursor-pointer ${
+                      topicId === ""
+                        ? "btn-primary border-transparent font-medium"
+                        : "border-line-subtle text-ink-secondary hover:text-ink-primary"
+                    }`}
+                  >
+                    All
+                  </button>
+                  {visibleTopics.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTopicId(t.id)}
+                      className={`px-3 py-1.5 text-xs border rounded-md cursor-pointer ${
+                        topicId === t.id
+                          ? "btn-primary border-transparent font-medium"
+                          : "border-line-subtle text-ink-secondary hover:text-ink-primary"
+                      }`}
+                    >
+                      {t.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-line-subtle">
+              <button
+                type="button"
+                onClick={() => {
+                  setSemester("");
+                  setSubjectId("");
+                  setTopicId("");
+                  setActiveTag("");
+                }}
+                className="text-xs text-ink-secondary hover:text-ink-primary underline cursor-pointer"
+              >
+                Reset filters
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen(false)}
+                className="btn-primary h-10 px-5 text-sm font-medium rounded-md cursor-pointer"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Results Grid */}
       {loading ? (
