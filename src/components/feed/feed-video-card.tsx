@@ -1,0 +1,639 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Bookmark,
+  Captions,
+  Flag,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  Share2,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import type { FeedVideoItem } from "@/types/domain";
+import { createClient } from "@/lib/supabase/client";
+import { formatDuration } from "@/lib/videos/validation";
+import { RecallPanel } from "./recall-panel";
+import { ReportModal } from "./report-modal";
+
+const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
+
+export function FeedVideoCard({
+  video,
+  userId,
+  isActive,
+  mountMedia,
+  defaultSpeed,
+  autoplay,
+  globalMuted,
+  onToggleGlobalMute,
+  onBookmarkChanged,
+  onRecallSubmitted,
+}: {
+  video: FeedVideoItem;
+  userId: string;
+  isActive: boolean;
+  mountMedia: boolean;
+  defaultSpeed: number;
+  autoplay: boolean;
+  globalMuted: boolean;
+  onToggleGlobalMute: () => void;
+  onBookmarkChanged?: (videoId: string, bookmarked: boolean) => void;
+  onRecallSubmitted?: (videoId: string) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const [mediaUrls, setMediaUrls] = useState({
+    videoUrl: video.videoUrl,
+    thumbnailUrl: video.thumbnailUrl,
+    captionUrl: video.captionUrl,
+  });
+  const urlRefreshAttemptedRef = useRef(false);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(video.watchProgress?.positionSeconds ?? 0);
+  const [duration, setDuration] = useState(video.durationSeconds ?? 0);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(defaultSpeed);
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+
+  const [bookmarked, setBookmarked] = useState(video.bookmarked);
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
+  const [shareNote, setShareNote] = useState<string | null>(null);
+  const [recallNotice, setRecallNotice] = useState<string | null>(null);
+
+  const [gateDismissed, setGateDismissed] = useState(!video.isDueReview);
+  const [recallSheetOpen, setRecallSheetOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+
+  const resumeAppliedRef = useRef(false);
+  const pendingDeltaRef = useRef(0);
+  const lastTickTimeRef = useRef<number | null>(null);
+  const lastFlushMsRef = useRef<number>(0);
+
+  const flushWatchProgress = useCallback(
+    (useBeacon: boolean = false) => {
+      const el = videoRef.current;
+      const position = el ? el.currentTime : currentTime;
+      const dur = el && Number.isFinite(el.duration) ? el.duration : duration;
+      const delta = pendingDeltaRef.current;
+      if (delta < 0.5 && position <= 0) return;
+
+      pendingDeltaRef.current = 0;
+      lastFlushMsRef.current = Date.now();
+
+      const completed = dur > 0 && position >= Math.max(0, dur - 2);
+      const payload = JSON.stringify({
+        videoId: video.id,
+        positionSeconds: position,
+        watchedSecondsDelta: delta,
+        completed,
+      });
+
+      if (useBeacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
+        navigator.sendBeacon(
+          "/api/watch-progress",
+          new Blob([payload], { type: "application/json" })
+        );
+        return;
+      }
+
+      fetch("/api/watch-progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    },
+    [currentTime, duration, video.id]
+  );
+
+  // Sync playback state with active slide & gate state
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+
+    el.playbackRate = playbackSpeed;
+    el.muted = globalMuted;
+
+    if (!isActive || !gateDismissed || recallSheetOpen || reportOpen) {
+      if (!el.paused) {
+        el.pause();
+        flushWatchProgress(false);
+      }
+      return;
+    }
+
+    if (autoplay) {
+      el.play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          // If browser blocks unmuted autoplay, retry muted
+          el.muted = true;
+          el.play()
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+        });
+    }
+  }, [
+    isActive,
+    gateDismissed,
+    recallSheetOpen,
+    reportOpen,
+    autoplay,
+    playbackSpeed,
+    globalMuted,
+    flushWatchProgress,
+  ]);
+
+  // Pause & flush on page hide
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        const el = videoRef.current;
+        if (el && !el.paused) el.pause();
+        flushWatchProgress(true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      flushWatchProgress(true);
+    };
+  }, [flushWatchProgress]);
+
+  // Fullscreen change listener
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const togglePlayPause = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) {
+      el.play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {});
+    } else {
+      el.pause();
+      setIsPlaying(false);
+      flushWatchProgress(false);
+    }
+  }, [flushWatchProgress]);
+
+  const cycleSpeed = () => {
+    const currentIdx = SPEED_OPTIONS.findIndex((s) => s === playbackSpeed);
+    const nextSpeed = SPEED_OPTIONS[(currentIdx + 1) % SPEED_OPTIONS.length] ?? 1;
+    setPlaybackSpeed(nextSpeed);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = nextSpeed;
+    }
+  };
+
+  const toggleFullscreen = useCallback(async () => {
+    const container = containerRef.current;
+    if (!container) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (container.requestFullscreen) {
+        await container.requestFullscreen();
+      }
+    } catch {
+      // Fullscreen unsupported
+    }
+  }, []);
+
+  // Keyboard shortcuts when active
+  useEffect(() => {
+    if (!isActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      if (e.code === "Space") {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.key === "m" || e.key === "M") {
+        onToggleGlobalMute();
+      } else if (e.key === "r" || e.key === "R") {
+        setRecallSheetOpen((prev) => !prev);
+      } else if (e.key === "f" || e.key === "F") {
+        void toggleFullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, onToggleGlobalMute, toggleFullscreen, togglePlayPause]);
+
+  const handleToggleBookmark = async () => {
+    if (bookmarkBusy) return;
+    setBookmarkBusy(true);
+    const nextState = !bookmarked;
+    setBookmarked(nextState);
+    try {
+      const supabase = createClient();
+      if (nextState) {
+        await supabase.from("bookmarks").upsert(
+          { user_id: userId, video_id: video.id },
+          { onConflict: "user_id,video_id" }
+        );
+      } else {
+        await supabase
+          .from("bookmarks")
+          .delete()
+          .eq("user_id", userId)
+          .eq("video_id", video.id);
+      }
+      onBookmarkChanged?.(video.id, nextState);
+    } catch {
+      setBookmarked(!nextState);
+    } finally {
+      setBookmarkBusy(false);
+    }
+  };
+
+  const handleShare = async () => {
+    const url = `${window.location.origin}/watch/${video.id}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: video.title, url });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+        setShareNote("Link copied");
+        setTimeout(() => setShareNote(null), 2000);
+      }
+    } catch {
+      // Cancelled share
+    }
+  };
+
+  const handleVideoError = async () => {
+    if (urlRefreshAttemptedRef.current) {
+      setMediaError("Unable to load video.");
+      return;
+    }
+    urlRefreshAttemptedRef.current = true;
+    try {
+      const res = await fetch("/api/media/sign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoIds: [video.id] }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          urls: Record<
+            string,
+            { videoUrl: string | null; thumbnailUrl: string | null; captionUrl: string | null }
+          >;
+        };
+        const refreshed = data.urls[video.id];
+        if (refreshed?.videoUrl) {
+          setMediaUrls(refreshed);
+          setMediaError(null);
+          return;
+        }
+      }
+    } catch {
+      // Fall through to error message
+    }
+    setMediaError("Unable to load video.");
+  };
+
+  const handleJumpToTimestamp = (seconds: number) => {
+    setGateDismissed(true);
+    setRecallSheetOpen(false);
+    resumeAppliedRef.current = true;
+    const el = videoRef.current;
+    if (el) {
+      el.currentTime = seconds;
+      setCurrentTime(seconds);
+      el.play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {});
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full h-full bg-black text-white select-none overflow-hidden flex items-center justify-center"
+    >
+      {/* Video Player or Thumbnail Placeholder */}
+      {mountMedia && mediaUrls.videoUrl ? (
+        <video
+          ref={videoRef}
+          src={mediaUrls.videoUrl}
+          poster={mediaUrls.thumbnailUrl ?? undefined}
+          playsInline
+          preload={isActive ? "auto" : "metadata"}
+          muted={globalMuted}
+          crossOrigin="anonymous"
+          onClick={togglePlayPause}
+          onLoadedMetadata={(e) => {
+            const el = e.currentTarget;
+            if (Number.isFinite(el.duration) && el.duration > 0) {
+              setDuration(el.duration);
+              if (
+                !resumeAppliedRef.current &&
+                video.watchProgress &&
+                video.watchProgress.positionSeconds > 2 &&
+                video.watchProgress.positionSeconds < el.duration - 3
+              ) {
+                el.currentTime = video.watchProgress.positionSeconds;
+                setCurrentTime(video.watchProgress.positionSeconds);
+              }
+              resumeAppliedRef.current = true;
+            }
+          }}
+          onTimeUpdate={(e) => {
+            const el = e.currentTarget;
+            const nowPos = el.currentTime;
+            setCurrentTime(nowPos);
+            if (!el.paused && lastTickTimeRef.current !== null) {
+              const dt = Math.max(0, Math.min(2, nowPos - lastTickTimeRef.current));
+              pendingDeltaRef.current += dt;
+            }
+            lastTickTimeRef.current = nowPos;
+
+            if (Date.now() - lastFlushMsRef.current > 5000) {
+              flushWatchProgress(false);
+            }
+          }}
+          onPlay={() => {
+            setIsPlaying(true);
+            lastTickTimeRef.current = videoRef.current?.currentTime ?? 0;
+          }}
+          onPause={() => {
+            setIsPlaying(false);
+            lastTickTimeRef.current = null;
+          }}
+          onEnded={() => {
+            setIsPlaying(false);
+            flushWatchProgress(false);
+            if (!video.learningState) {
+              setRecallSheetOpen(true);
+            }
+          }}
+          onWaiting={() => setBuffering(true)}
+          onCanPlay={() => setBuffering(false)}
+          onError={() => void handleVideoError()}
+          className="w-full h-full object-contain cursor-pointer"
+        >
+          {mediaUrls.captionUrl && captionsEnabled && (
+            <track kind="captions" src={mediaUrls.captionUrl} default label="Captions" />
+          )}
+        </video>
+      ) : (
+        <div className="w-full h-full flex items-center justify-center bg-black">
+          {mediaUrls.thumbnailUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={mediaUrls.thumbnailUrl}
+              alt={video.title}
+              className="w-full h-full object-contain opacity-90"
+            />
+          ) : null}
+        </div>
+      )}
+
+      {/* Center Play / Buffering / Error indicator */}
+      {mountMedia && !isPlaying && gateDismissed && !mediaError && (
+        <button
+          type="button"
+          onClick={togglePlayPause}
+          aria-label="Play video"
+          className="absolute inset-0 m-auto w-14 h-14 flex items-center justify-center rounded-full bg-black/55 text-white cursor-pointer"
+        >
+          <Play className="w-6 h-6 ml-0.5" fill="currentColor" />
+        </button>
+      )}
+
+      {buffering && isPlaying && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 px-3 py-1 bg-black/70 text-xs rounded">
+          Buffering...
+        </div>
+      )}
+
+      {mediaError && (
+        <div className="absolute inset-x-6 top-1/2 -translate-y-1/2 text-center space-y-2">
+          <p className="text-sm text-white/90">{mediaError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              urlRefreshAttemptedRef.current = false;
+              void handleVideoError();
+            }}
+            className="px-4 py-2 text-xs font-medium bg-white text-black rounded-md cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Bottom Scrim + Metadata + Scrubber */}
+      <div className="absolute inset-x-0 bottom-0 z-10 pointer-events-none bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-16 pb-3 px-4">
+        <div className="flex items-end justify-between gap-3">
+          {/* Metadata */}
+          <div className="min-w-0 flex-1 pointer-events-auto space-y-1 pr-2">
+            <div className="text-xs text-white/75 truncate">
+              {video.subjectName}
+              {video.topicName ? ` · ${video.topicName}` : ""}
+            </div>
+            <h2 className="text-sm font-semibold leading-snug line-clamp-2">{video.title}</h2>
+            <p className="text-xs text-white/70">{video.uploaderName}</p>
+            {(shareNote || recallNotice) && (
+              <p className="text-xs text-white/90 pt-0.5">{shareNote || recallNotice}</p>
+            )}
+          </div>
+
+          {/* Right-edge Secondary Actions */}
+          <div className="flex flex-col items-center gap-3.5 pointer-events-auto shrink-0 pb-1">
+            <button
+              type="button"
+              onClick={() => setRecallSheetOpen(true)}
+              aria-label="Review concept"
+              className="flex flex-col items-center gap-0.5 text-[11px] text-white/90 hover:text-white cursor-pointer min-w-[40px]"
+            >
+              <RotateCcw className="w-5 h-5" strokeWidth={1.75} />
+              <span>Recall</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleBookmark()}
+              aria-label={bookmarked ? "Remove bookmark" : "Save video"}
+              className="flex flex-col items-center gap-0.5 text-[11px] text-white/90 hover:text-white cursor-pointer min-w-[40px]"
+            >
+              <Bookmark
+                className="w-5 h-5"
+                strokeWidth={1.75}
+                fill={bookmarked ? "currentColor" : "none"}
+              />
+              <span>{bookmarked ? "Saved" : "Save"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              aria-label="Share video"
+              className="flex flex-col items-center gap-0.5 text-[11px] text-white/90 hover:text-white cursor-pointer min-w-[40px]"
+            >
+              <Share2 className="w-5 h-5" strokeWidth={1.75} />
+              <span>Share</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setReportOpen(true)}
+              aria-label="Report video"
+              className="flex flex-col items-center gap-0.5 text-[11px] text-white/75 hover:text-white cursor-pointer min-w-[40px]"
+            >
+              <Flag className="w-4 h-4" strokeWidth={1.75} />
+              <span>Report</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Playback Controls + Seekbar */}
+        <div className="mt-3 pointer-events-auto space-y-1.5">
+          <input
+            type="range"
+            aria-label="Seek video"
+            min={0}
+            max={duration > 0 ? duration : 100}
+            step={0.25}
+            value={Math.min(currentTime, duration > 0 ? duration : 100)}
+            onChange={(e) => {
+              const nextTime = Number(e.target.value);
+              setCurrentTime(nextTime);
+              if (videoRef.current) {
+                videoRef.current.currentTime = nextTime;
+              }
+            }}
+            className="w-full h-1 accent-white cursor-pointer bg-white/30 rounded"
+          />
+
+          <div className="flex items-center justify-between text-xs text-white/85">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                aria-label={isPlaying ? "Pause" : "Play"}
+                className="p-1 cursor-pointer"
+              >
+                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleGlobalMute}
+                aria-label={globalMuted ? "Unmute" : "Mute"}
+                className="p-1 cursor-pointer"
+              >
+                {globalMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+
+              <span className="font-mono text-[11px] tabular-nums">
+                {formatDuration(currentTime)} / {formatDuration(duration)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {mediaUrls.captionUrl && (
+                <button
+                  type="button"
+                  onClick={() => setCaptionsEnabled((prev) => !prev)}
+                  aria-label="Toggle captions"
+                  className={`p-1 cursor-pointer ${captionsEnabled ? "text-white" : "text-white/45"}`}
+                >
+                  <Captions className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={cycleSpeed}
+                aria-label="Playback speed"
+                className="px-1.5 py-0.5 text-[11px] font-mono border border-white/25 rounded cursor-pointer"
+              >
+                {playbackSpeed}x
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                className="p-1 cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Due Revision Pre-Video Recall Gate */}
+      {video.isDueReview && !gateDismissed && (
+        <RecallPanel
+          video={video}
+          mode="gate"
+          onWatchVideo={() => setGateDismissed(true)}
+          onJumpToTimestamp={handleJumpToTimestamp}
+          onSubmitted={() => {
+            setGateDismissed(true);
+            setRecallNotice("Review saved");
+            setTimeout(() => setRecallNotice(null), 2500);
+            onRecallSubmitted?.(video.id);
+          }}
+        />
+      )}
+
+      {/* Voluntary Recall Sheet */}
+      {recallSheetOpen && (
+        <RecallPanel
+          video={video}
+          mode="sheet"
+          onClose={() => setRecallSheetOpen(false)}
+          onJumpToTimestamp={handleJumpToTimestamp}
+          onSubmitted={() => {
+            setRecallSheetOpen(false);
+            setRecallNotice("Review saved");
+            setTimeout(() => setRecallNotice(null), 2500);
+            onRecallSubmitted?.(video.id);
+          }}
+        />
+      )}
+
+      {/* Report Modal */}
+      {reportOpen && (
+        <ReportModal
+          videoId={video.id}
+          videoTitle={video.title}
+          onClose={() => setReportOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

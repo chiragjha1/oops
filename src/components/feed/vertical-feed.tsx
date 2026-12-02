@@ -1,0 +1,221 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import type { FeedMode, FeedVideoItem } from "@/types/domain";
+import { FeedVideoCard } from "./feed-video-card";
+
+const MODES: ReadonlyArray<{ id: FeedMode; label: string }> = [
+  { id: "for-you", label: "For You" },
+  { id: "review", label: "Review" },
+  { id: "new", label: "New" },
+];
+
+export function VerticalFeed({
+  initialItems,
+  initialMode,
+  userId,
+  defaultSpeed,
+  autoplay,
+}: {
+  initialItems: FeedVideoItem[];
+  initialMode: FeedMode;
+  userId: string;
+  defaultSpeed: number;
+  autoplay: boolean;
+}) {
+  const [mode, setMode] = useState<FeedMode>(initialMode);
+  const [items, setItems] = useState<FeedVideoItem[]>(initialItems);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [loadingMode, setLoadingMode] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(initialItems.length >= 8);
+  const [globalMuted, setGlobalMuted] = useState(false);
+
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const switchMode = useCallback(async (nextMode: FeedMode) => {
+    setMode(nextMode);
+    setLoadingMode(true);
+    setActiveIndex(0);
+    setHasMore(true);
+
+    if (scrollerRef.current) {
+      scrollerRef.current.scrollTo({ top: 0 });
+    }
+
+    try {
+      const res = await fetch(`/api/feed?mode=${nextMode}&limit=12`);
+      if (res.ok) {
+        const data = (await res.json()) as { items: FeedVideoItem[] };
+        setItems(data.items);
+        setHasMore(data.items.length >= 8);
+      }
+    } finally {
+      setLoadingMode(false);
+    }
+  }, []);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || loadingMode) return;
+    setLoadingMore(true);
+    try {
+      const exclude = itemsRef.current.map((i) => i.id).join(",");
+      const res = await fetch(
+        `/api/feed?mode=${mode}&limit=10&exclude=${encodeURIComponent(exclude)}`
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { items: FeedVideoItem[] };
+        if (data.items.length === 0) {
+          setHasMore(false);
+        } else {
+          setItems((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const additions = data.items.filter((d) => !seen.has(d.id));
+            return [...prev, ...additions];
+          });
+        }
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [hasMore, loadingMode, loadingMore, mode]);
+
+  const handleScroll = () => {
+    const el = scrollerRef.current;
+    if (!el || el.clientHeight <= 0) return;
+    const nextIdx = Math.round(el.scrollTop / el.clientHeight);
+    if (nextIdx !== activeIndex && nextIdx >= 0 && nextIdx < items.length) {
+      setActiveIndex(nextIdx);
+    }
+    if (nextIdx >= items.length - 3) {
+      void loadMore();
+    }
+  };
+
+  // Desktop ArrowUp / ArrowDown / J / K vertical navigation
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+
+      const el = scrollerRef.current;
+      if (!el) return;
+
+      if (e.key === "ArrowDown" || e.key === "j" || e.key === "J") {
+        e.preventDefault();
+        const nextIdx = Math.min(items.length - 1, activeIndex + 1);
+        el.scrollTo({ top: nextIdx * el.clientHeight, behavior: "smooth" });
+      } else if (e.key === "ArrowUp" || e.key === "k" || e.key === "K") {
+        e.preventDefault();
+        const prevIdx = Math.max(0, activeIndex - 1);
+        el.scrollTo({ top: prevIdx * el.clientHeight, behavior: "smooth" });
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeIndex, items.length]);
+
+  const emptyMessage =
+    mode === "review"
+      ? "No reviews due."
+      : mode === "new"
+      ? "You're caught up."
+      : "Upload your first video.";
+
+  return (
+    <div className="h-dvh w-full flex flex-col items-center justify-center bg-surface-primary md:py-4">
+      {/* Constrained mobile-first vertical viewport on desktop */}
+      <div className="relative w-full h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-2rem)] md:max-w-[430px] md:border md:border-line-subtle md:rounded-md overflow-hidden bg-black">
+        {/* Compact Feed Mode Selector */}
+        <header className="absolute top-0 inset-x-0 z-30 safe-pt px-4 pt-3 pb-2 bg-gradient-to-b from-black/75 to-transparent pointer-events-none">
+          <div className="flex items-center justify-center gap-5 pointer-events-auto">
+            {MODES.map((m) => {
+              const active = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => void switchMode(m.id)}
+                  className={`text-sm pb-1 transition-colors cursor-pointer ${
+                    active
+                      ? "text-white font-semibold border-b-2 border-white"
+                      : "text-white/60 hover:text-white/90 font-normal"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+
+        {loadingMode ? (
+          <div className="w-full h-full flex items-center justify-center text-white/70 text-sm">
+            Loading...
+          </div>
+        ) : items.length === 0 ? (
+          <div className="w-full h-full flex flex-col items-center justify-center px-6 text-center bg-surface-primary text-ink-primary">
+            <p className="text-base font-medium mb-4">{emptyMessage}</p>
+            {mode !== "for-you" ? (
+              <button
+                type="button"
+                onClick={() => void switchMode("for-you")}
+                className="btn-primary px-4 py-2 text-sm font-medium rounded-md cursor-pointer"
+              >
+                Open For You
+              </button>
+            ) : (
+              <Link
+                href="/upload"
+                className="btn-primary px-4 py-2 text-sm font-medium rounded-md"
+              >
+                Upload video
+              </Link>
+            )}
+          </div>
+        ) : (
+          <div
+            ref={scrollerRef}
+            onScroll={handleScroll}
+            className="w-full h-full overflow-y-scroll feed-snap-container no-scrollbar"
+          >
+            {items.map((item, idx) => (
+              <div key={item.id} className="w-full h-full feed-snap-item">
+                <FeedVideoCard
+                  video={item}
+                  userId={userId}
+                  isActive={idx === activeIndex}
+                  mountMedia={Math.abs(idx - activeIndex) <= 1}
+                  defaultSpeed={defaultSpeed}
+                  autoplay={autoplay}
+                  globalMuted={globalMuted}
+                  onToggleGlobalMute={() => setGlobalMuted((prev) => !prev)}
+                  onRecallSubmitted={(videoId) => {
+                    setItems((prev) =>
+                      prev.map((v) =>
+                        v.id === videoId ? { ...v, isDueReview: false } : v
+                      )
+                    );
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
