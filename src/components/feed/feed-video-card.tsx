@@ -77,19 +77,21 @@ export function FeedVideoCard({
   const [reportOpen, setReportOpen] = useState(false);
 
   const resumeAppliedRef = useRef(false);
+  const userPausedRef = useRef(false);
   const pendingDeltaRef = useRef(0);
   const lastTickTimeRef = useRef<number | null>(null);
   const lastFlushMsRef = useRef<number>(0);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdTriggeredRef = useRef(false);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const isPortrait =
     video.width && video.height ? video.height >= video.width : true;
 
   const flushWatchProgress = useCallback(
     (useBeacon: boolean = false) => {
       const el = videoRef.current;
-      const position = el ? el.currentTime : currentTime;
-      const dur = el && Number.isFinite(el.duration) ? el.duration : duration;
+      const position = el ? el.currentTime : 0;
+      const dur = el && Number.isFinite(el.duration) ? el.duration : 0;
       const delta = pendingDeltaRef.current;
       if (delta < 0.5 && position <= 0) return;
 
@@ -119,16 +121,28 @@ export function FeedVideoCard({
         keepalive: true,
       }).catch(() => {});
     },
-    [currentTime, duration, video.id]
+    [video.id]
   );
 
-  // Sync playback state with active slide & gate state
+  // Reset manual pause flag when switching slides
+  useEffect(() => {
+    if (!isActive) {
+      userPausedRef.current = false;
+    }
+  }, [isActive]);
+
+  // Sync playback rate & mute independently without re-triggering play/pause
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-
-    el.playbackRate = playbackSpeed;
+    el.playbackRate = isFastForwarding ? 2 : playbackSpeed;
     el.muted = globalMuted;
+  }, [playbackSpeed, globalMuted, isFastForwarding]);
+
+  // Sync playback state with active slide & gate/modal state
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
 
     if (!isActive || !gateDismissed || recallSheetOpen || reportOpen) {
       if (!el.paused) {
@@ -138,7 +152,7 @@ export function FeedVideoCard({
       return;
     }
 
-    if (autoplay) {
+    if (autoplay && !userPausedRef.current && el.paused) {
       el.play()
         .then(() => setIsPlaying(true))
         .catch(() => {
@@ -155,8 +169,6 @@ export function FeedVideoCard({
     recallSheetOpen,
     reportOpen,
     autoplay,
-    playbackSpeed,
-    globalMuted,
     flushWatchProgress,
   ]);
 
@@ -189,10 +201,12 @@ export function FeedVideoCard({
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
+      userPausedRef.current = false;
       el.play()
         .then(() => setIsPlaying(true))
         .catch(() => {});
     } else {
+      userPausedRef.current = true;
       el.pause();
       setIsPlaying(false);
       flushWatchProgress(false);
@@ -349,6 +363,7 @@ export function FeedVideoCard({
     if (e.button !== 0 && e.pointerType === "mouse") return;
     clearHoldTimer();
     holdTriggeredRef.current = false;
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
 
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
@@ -362,6 +377,7 @@ export function FeedVideoCard({
         if (el) {
           el.playbackRate = 2;
           if (el.paused) {
+            userPausedRef.current = false;
             el.play()
               .then(() => setIsPlaying(true))
               .catch(() => {});
@@ -371,7 +387,7 @@ export function FeedVideoCard({
     }
   };
 
-  const endVideoPointer = (triggerTap: boolean) => {
+  const endVideoPointer = (e: PointerEvent<HTMLVideoElement> | null, triggerTap: boolean) => {
     clearHoldTimer();
     if (holdTriggeredRef.current) {
       holdTriggeredRef.current = false;
@@ -379,11 +395,21 @@ export function FeedVideoCard({
       if (videoRef.current) {
         videoRef.current.playbackRate = playbackSpeed;
       }
+      pointerStartRef.current = null;
       return;
     }
-    if (triggerTap) {
-      togglePlayPause();
+    if (triggerTap && e && pointerStartRef.current) {
+      const moved = Math.hypot(
+        e.clientX - pointerStartRef.current.x,
+        e.clientY - pointerStartRef.current.y
+      );
+      pointerStartRef.current = null;
+      if (moved < 12) {
+        togglePlayPause();
+      }
+      return;
     }
+    pointerStartRef.current = null;
   };
 
   const progressPct =
@@ -438,9 +464,9 @@ export function FeedVideoCard({
           crossOrigin="anonymous"
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={handleVideoPointerDown}
-          onPointerUp={() => endVideoPointer(true)}
-          onPointerCancel={() => endVideoPointer(false)}
-          onPointerLeave={() => endVideoPointer(false)}
+          onPointerUp={(e) => endVideoPointer(e, true)}
+          onPointerCancel={() => endVideoPointer(null, false)}
+          onPointerLeave={() => endVideoPointer(null, false)}
           onLoadedMetadata={(e) => {
             const el = e.currentTarget;
             if (Number.isFinite(el.duration) && el.duration > 0) {
