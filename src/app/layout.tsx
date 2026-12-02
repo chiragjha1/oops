@@ -4,6 +4,7 @@ import "./globals.css";
 import { ThemeScript } from "@/components/theme/theme-script";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
+import { getAppUrl } from "@/lib/env";
 
 const geistSans = Geist({
   subsets: ["latin"],
@@ -18,6 +19,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(getAppUrl()),
   title: {
     default: "oops",
     template: "%s — oops",
@@ -25,6 +27,28 @@ export const metadata: Metadata = {
   description: "Retention-first educational video platform.",
   applicationName: "oops",
   manifest: "/manifest.webmanifest",
+  openGraph: {
+    type: "website",
+    siteName: "oops",
+    title: "oops",
+    description: "Retention-first educational video platform.",
+    url: "/",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        type: "image/png",
+        alt: "oops — Retention-first educational video platform",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "oops",
+    description: "Retention-first educational video platform.",
+    images: ["/og-image.png"],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
