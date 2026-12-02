@@ -34,6 +34,7 @@ export interface RecommenderContext {
   recentCooldownMinutes?: number;
   limit?: number;
   recycle?: boolean;
+  randomFn?: () => number;
 }
 
 const MS_PER_MINUTE = 60_000;
@@ -49,7 +50,12 @@ function isInCooldown(
   return nowMs - lastMs < cooldownMinutes * MS_PER_MINUTE;
 }
 
-function scoreDueReview(candidate: RecommenderCandidate, nowMs: number, preferredSet: Set<string>): number {
+function scoreDueReview(
+  candidate: RecommenderCandidate,
+  nowMs: number,
+  preferredSet: Set<string>,
+  randomFn: () => number
+): number {
   const ls = candidate.learningState!;
   const dueMs = new Date(ls.due).getTime();
   const overdueDays = Math.max(0, (nowMs - dueMs) / MS_PER_DAY);
@@ -59,8 +65,9 @@ function scoreDueReview(candidate: RecommenderCandidate, nowMs: number, preferre
   // Higher score = higher urgency, capped to avoid starving other reviews
   let score = Math.min(overdueRatio, 12) * 10;
 
-  // Concepts with lapses return sooner, balanced against anti-repetition
-  score += Math.min(ls.lapses, 6) * 2.5;
+  // Concepts with lapses / low stability return sooner
+  score += Math.min(ls.lapses, 6) * 3;
+  score += Math.max(0, 6 - Math.min(ls.stability, 6));
 
   // Short-term relearning gets moderate boost once outside cooldown
   if (ls.state === 1 || ls.state === 3) {
@@ -71,31 +78,52 @@ function scoreDueReview(candidate: RecommenderCandidate, nowMs: number, preferre
     score += 1.5;
   }
 
+  // Light tie-break jitter so equal-urgency due items rotate across sessions
+  score += randomFn() * 2;
+
   return score;
+}
+
+function scoreRecallNeed(
+  candidate: RecommenderCandidate,
+  nowMs: number,
+  randomFn: () => number
+): number {
+  const ls = candidate.learningState!;
+  const daysUntilDue = Math.max(0, (new Date(ls.due).getTime() - nowMs) / MS_PER_DAY);
+  // Higher score = weaker memory / more urgent to remember
+  return (
+    Math.min(ls.lapses, 8) * 8 +
+    Math.max(0, 12 - Math.min(ls.stability, 12)) * 1.5 +
+    Math.min(ls.difficulty, 10) * 0.5 -
+    Math.min(daysUntilDue, 30) * 1.5 +
+    randomFn() * 3
+  );
 }
 
 function scoreNewVideo(
   candidate: RecommenderCandidate,
-  nowMs: number,
   preferredSet: Set<string>,
-  userSemester: number | null
+  userSemester: number | null,
+  hasEnoughHistory: boolean,
+  randomFn: () => number
 ): number {
   let score = 0;
 
   if (preferredSet.has(candidate.subjectId)) {
-    score += 20;
+    score += hasEnoughHistory ? 16 : 8;
   }
   if (userSemester !== null && candidate.semester === userSemester) {
+    score += hasEnoughHistory ? 6 : 3;
+  }
+
+  // Partially watched unassessed video still needs recall/completion
+  if (candidate.watchProgress && candidate.watchProgress.watchedSeconds > 5 && !candidate.watchProgress.completed) {
     score += 8;
   }
 
-  // Partially watched unassessed video should surface cleanly so the user can finish and assess it
-  if (candidate.watchProgress && candidate.watchProgress.watchedSeconds > 5 && !candidate.watchProgress.completed) {
-    score += 10;
-  }
-
-  const ageDays = Math.max(0, (nowMs - new Date(candidate.createdAt).getTime()) / MS_PER_DAY);
-  score += Math.max(0, 6 - Math.min(ageDays, 6));
+  // Shuffle within priority tiers (and broadly when learning history is sparse)
+  score += randomFn() * (hasEnoughHistory ? 14 : 28);
 
   return score;
 }
@@ -113,6 +141,10 @@ export function selectFeedCandidates<T extends RecommenderCandidate>(
   const limit = ctx.limit ?? 15;
   const preferredSet = new Set(ctx.preferredSubjectIds);
   const excludeSet = ctx.excludeVideoIds ?? new Set<string>();
+  const randomFn = ctx.randomFn ?? Math.random;
+
+  const reviewedCount = candidates.filter((c) => c.learningState !== null).length;
+  const hasEnoughHistory = reviewedCount >= 3;
 
   let filtered = candidates.filter((c) => !excludeSet.has(c.videoId));
   if (ctx.recycle && filtered.length === 0 && candidates.length > 0) {
@@ -142,19 +174,24 @@ export function selectFeedCandidates<T extends RecommenderCandidate>(
     }
   }
 
-  dueQueue.sort(
-    (a, b) => scoreDueReview(b, nowMs, preferredSet) - scoreDueReview(a, nowMs, preferredSet)
+  const dueScores = new Map(
+    dueQueue.map((item) => [item, scoreDueReview(item, nowMs, preferredSet, randomFn)])
   );
+  dueQueue.sort((a, b) => (dueScores.get(b) ?? 0) - (dueScores.get(a) ?? 0));
+
   cooldownDueQueue.sort(
     (a, b) =>
       new Date(a.learningState!.lastReview!).getTime() -
       new Date(b.learningState!.lastReview!).getTime()
   );
-  newQueue.sort(
-    (a, b) =>
-      scoreNewVideo(b, nowMs, preferredSet, ctx.userSemester) -
-      scoreNewVideo(a, nowMs, preferredSet, ctx.userSemester)
+
+  const newScores = new Map(
+    newQueue.map((item) => [
+      item,
+      scoreNewVideo(item, preferredSet, ctx.userSemester, hasEnoughHistory, randomFn),
+    ])
   );
+  newQueue.sort((a, b) => (newScores.get(b) ?? 0) - (newScores.get(a) ?? 0));
 
   // When recycling after all unique videos have been seen, prioritize:
   // 1) concepts due or needing recall (soonest due / lowest stability / most lapses)
@@ -242,13 +279,14 @@ export function selectFeedCandidates<T extends RecommenderCandidate>(
     if (nextNew) result.push(nextNew);
   }
 
-  // Finally, if still below limit, append non-due previously reviewed videos ordered furthest from last review
+  // Finally, if still below limit, append non-due previously reviewed videos ordered by recall need
   if (result.length < limit && futureReviewedQueue.length > 0) {
-    futureReviewedQueue.sort((a, b) => {
-      const aTime = a.learningState?.lastReview ? new Date(a.learningState.lastReview).getTime() : 0;
-      const bTime = b.learningState?.lastReview ? new Date(b.learningState.lastReview).getTime() : 0;
-      return aTime - bTime;
-    });
+    const recallScores = new Map(
+      futureReviewedQueue.map((item) => [item, scoreRecallNeed(item, nowMs, randomFn)])
+    );
+    futureReviewedQueue.sort(
+      (a, b) => (recallScores.get(b) ?? 0) - (recallScores.get(a) ?? 0)
+    );
     for (const item of futureReviewedQueue) {
       if (result.length >= limit) break;
       result.push(item);

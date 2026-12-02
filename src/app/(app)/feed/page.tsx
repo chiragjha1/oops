@@ -4,6 +4,8 @@ import { fetchFeedVideos } from "@/lib/videos/queries";
 import { VerticalFeed } from "@/components/feed/vertical-feed";
 import type { FeedMode } from "@/types/domain";
 
+export const dynamic = "force-dynamic";
+
 export default async function FeedPage({
   searchParams,
 }: {

@@ -198,4 +198,39 @@ describe("Feed recommender", () => {
       "newer-unassessed",
     ]);
   });
+
+  it("shuffles feed order when insufficient learning data is available", () => {
+    const now = new Date("2026-02-15T12:00:00Z");
+    const candidates: RecommenderCandidate[] = [
+      makeCandidate({ videoId: "v1" }),
+      makeCandidate({ videoId: "v2" }),
+      makeCandidate({ videoId: "v3" }),
+    ];
+
+    const seqA = [0.1, 0.5, 0.9];
+    let idxA = 0;
+    const runA = selectFeedCandidates(candidates, {
+      mode: "for-you",
+      now,
+      preferredSubjectIds: [],
+      userSemester: 4,
+      dailyNewLimit: 10,
+      newConceptsStartedToday: 0,
+      randomFn: () => seqA[idxA++ % seqA.length] ?? 0,
+    });
+
+    const seqB = [0.9, 0.1, 0.5];
+    let idxB = 0;
+    const runB = selectFeedCandidates(candidates, {
+      mode: "for-you",
+      now,
+      preferredSubjectIds: [],
+      userSemester: 4,
+      dailyNewLimit: 10,
+      newConceptsStartedToday: 0,
+      randomFn: () => seqB[idxB++ % seqB.length] ?? 0,
+    });
+
+    expect(runA.map((c) => c.videoId)).not.toEqual(runB.map((c) => c.videoId));
+  });
 });
