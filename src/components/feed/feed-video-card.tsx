@@ -59,7 +59,7 @@ export function FeedVideoCard({
   const urlRefreshAttemptedRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(video.watchProgress?.positionSeconds ?? 0);
+  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(video.durationSeconds ?? 0);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(defaultSpeed);
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
@@ -74,11 +74,10 @@ export function FeedVideoCard({
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [recallNotice, setRecallNotice] = useState<string | null>(null);
 
-  const [gateDismissed, setGateDismissed] = useState(!video.isDueReview);
   const [recallSheetOpen, setRecallSheetOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
 
-  const resumeAppliedRef = useRef(false);
+  const recalledThisViewRef = useRef(false);
   const userPausedRef = useRef(false);
   const pendingDeltaRef = useRef(0);
   const lastTickTimeRef = useRef<number | null>(null);
@@ -126,12 +125,23 @@ export function FeedVideoCard({
     [video.id]
   );
 
-  // Reset manual pause flag when switching slides
+  // Reset playback position and session flags when scrolling away from a slide
   useEffect(() => {
+    const el = videoRef.current;
     if (!isActive) {
       userPausedRef.current = false;
+      recalledThisViewRef.current = false;
+      if (el) {
+        if (!el.paused) {
+          el.pause();
+          flushWatchProgress(false);
+        }
+        if (el.currentTime > 0) {
+          el.currentTime = 0;
+        }
+      }
     }
-  }, [isActive]);
+  }, [isActive, flushWatchProgress]);
 
   // Notify parent when active playback state changes (hides top mode bar while playing)
   useEffect(() => {
@@ -148,12 +158,12 @@ export function FeedVideoCard({
     el.muted = globalMuted;
   }, [playbackSpeed, globalMuted, isFastForwarding]);
 
-  // Sync playback state with active slide & gate/modal state
+  // Sync playback state with active slide & modal state
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
 
-    if (!isActive || !gateDismissed || recallSheetOpen || reportOpen) {
+    if (!isActive || recallSheetOpen || reportOpen) {
       if (!el.paused) {
         el.pause();
         flushWatchProgress(false);
@@ -174,7 +184,6 @@ export function FeedVideoCard({
     }
   }, [
     isActive,
-    gateDismissed,
     recallSheetOpen,
     reportOpen,
     autoplay,
@@ -348,13 +357,12 @@ export function FeedVideoCard({
   };
 
   const handleJumpToTimestamp = (seconds: number) => {
-    setGateDismissed(true);
     setRecallSheetOpen(false);
-    resumeAppliedRef.current = true;
     const el = videoRef.current;
     if (el) {
       el.currentTime = seconds;
       setCurrentTime(seconds);
+      userPausedRef.current = false;
       el.play()
         .then(() => setIsPlaying(true))
         .catch(() => {});
@@ -480,17 +488,13 @@ export function FeedVideoCard({
             const el = e.currentTarget;
             if (Number.isFinite(el.duration) && el.duration > 0) {
               setDuration(el.duration);
-              if (
-                !resumeAppliedRef.current &&
-                video.watchProgress &&
-                video.watchProgress.positionSeconds > 2 &&
-                video.watchProgress.positionSeconds < el.duration - 3
-              ) {
-                el.currentTime = video.watchProgress.positionSeconds;
-                setCurrentTime(video.watchProgress.positionSeconds);
+              if (el.currentTime > 0 && !isActive) {
+                el.currentTime = 0;
               }
-              resumeAppliedRef.current = true;
             }
+          }}
+          onSeeked={(e) => {
+            setCurrentTime(e.currentTarget.currentTime);
           }}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
@@ -508,7 +512,11 @@ export function FeedVideoCard({
           }}
           onPlay={() => {
             setIsPlaying(true);
-            lastTickTimeRef.current = videoRef.current?.currentTime ?? 0;
+            const el = videoRef.current;
+            if (el) {
+              setCurrentTime(el.currentTime);
+              lastTickTimeRef.current = el.currentTime;
+            }
           }}
           onPause={() => {
             setIsPlaying(false);
@@ -518,7 +526,7 @@ export function FeedVideoCard({
             setIsPlaying(false);
             setIsFastForwarding(false);
             flushWatchProgress(false);
-            if (!video.learningState) {
+            if (!recalledThisViewRef.current) {
               setRecallSheetOpen(true);
             }
           }}
@@ -554,7 +562,7 @@ export function FeedVideoCard({
       )}
 
       {/* Center Play Indicator (only while paused & not buffering) */}
-      {mountMedia && !isPlaying && !buffering && gateDismissed && !mediaError && (
+      {mountMedia && !isPlaying && !buffering && !mediaError && (
         <button
           type="button"
           onClick={togglePlayPause}
@@ -565,7 +573,7 @@ export function FeedVideoCard({
         </button>
       )}
 
-      {buffering && isActive && gateDismissed && !mediaError && (
+      {buffering && isActive && !mediaError && (
         <div
           role="status"
           aria-label="Loading video"
@@ -717,23 +725,7 @@ export function FeedVideoCard({
         />
       </div>
 
-      {/* Due Revision Pre-Video Recall Gate */}
-      {video.isDueReview && !gateDismissed && (
-        <RecallPanel
-          video={video}
-          mode="gate"
-          onWatchVideo={() => setGateDismissed(true)}
-          onJumpToTimestamp={handleJumpToTimestamp}
-          onSubmitted={() => {
-            setGateDismissed(true);
-            setRecallNotice("Review saved");
-            setTimeout(() => setRecallNotice(null), 2500);
-            onRecallSubmitted?.(video.id);
-          }}
-        />
-      )}
-
-      {/* Voluntary Recall Sheet */}
+      {/* End-of-video or Voluntary Recall Sheet */}
       {recallSheetOpen && (
         <RecallPanel
           video={video}
@@ -741,6 +733,7 @@ export function FeedVideoCard({
           onClose={() => setRecallSheetOpen(false)}
           onJumpToTimestamp={handleJumpToTimestamp}
           onSubmitted={() => {
+            recalledThisViewRef.current = true;
             setRecallSheetOpen(false);
             setRecallNotice("Review saved");
             setTimeout(() => setRecallNotice(null), 2500);
