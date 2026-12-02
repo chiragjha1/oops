@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Play, Search, PlusSquare, Bookmark, User } from "lucide-react";
+import { Play, Search, Plus, PlusSquare, Bookmark, User } from "lucide-react";
 
 const NAV_ITEMS = [
   { href: "/feed", label: "Feed", icon: Play },
@@ -93,28 +93,52 @@ export function AppShell({ children }: { children: ReactNode }) {
         {children}
       </main>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (icon-only dock) */}
       <nav
         aria-label="Primary"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface-primary border-t border-line-subtle safe-pb"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t safe-pb"
+        style={{
+          backgroundColor: "var(--dock-bg)",
+          borderColor: "var(--dock-border)",
+        }}
       >
-        <div className="grid grid-cols-5 h-14">
+        <div className="grid grid-cols-5 h-14 items-center px-2">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
+            const isUpload = item.href === "/upload";
+
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 prefetch
                 onClick={() => handleNavClick(item.href)}
+                aria-label={item.label}
                 aria-current={active ? "page" : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] leading-none min-h-[44px] transition-all active:scale-95 active:opacity-65 touch-manipulation ${
-                  active ? "text-ink-primary font-medium" : "text-ink-muted"
-                }`}
+                className="flex items-center justify-center min-h-[44px] transition-transform active:scale-95 active:opacity-70 touch-manipulation"
               >
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.1 : 1.6} />
-                <span>{item.label}</span>
+                {isUpload ? (
+                  <span
+                    className="w-10 h-9 rounded-[11px] flex items-center justify-center"
+                    style={{
+                      backgroundColor: "var(--dock-upload-bg)",
+                      color: "var(--dock-upload-fg)",
+                    }}
+                  >
+                    <Plus className="w-5 h-5" strokeWidth={2.25} />
+                  </span>
+                ) : (
+                  <span
+                    className="px-5 py-2 rounded-full flex items-center justify-center transition-colors"
+                    style={{
+                      backgroundColor: active ? "var(--dock-pill)" : "transparent",
+                      color: active ? "var(--dock-icon-active)" : "var(--dock-icon-muted)",
+                    }}
+                  >
+                    <Icon className="w-[22px] h-[22px]" strokeWidth={active ? 2.1 : 1.75} />
+                  </span>
+                )}
               </Link>
             );
           })}
